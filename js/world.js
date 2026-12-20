@@ -147,6 +147,14 @@ export class World {
     this.endT = 0;
     this.reviveFx = 0;
     this.dying = false;
+    this.score = 0;
+    this.combo = 0;
+    this.bestCombo = 0;
+    this.bestScore = this.loadBestScore();
+    this.isNewBest = false;
+    this.lastScoreGain = 0;
+    this.lastScoreLabel = '';
+    this.lastScoreT = 0;
 
     this.S = { t: 0, df: 0, pf: 0, db: 0, hits: 0, swings: 0, taken: 0, dg: 0, cn: 0 };
 
@@ -207,8 +215,10 @@ export class World {
   }
 
   nextWave(audio){
+    this.addScore(400, 'Wave Cleared', false);
     this.wave++;
     if (this.wave >= WAVES.length) {
+      this.addScore(500, 'Victory Bonus', false);
       this.state = 'VICTORY';
       this.endT = 0;
       this.hazards = [];
@@ -225,6 +235,37 @@ export class World {
     this.spawn(this.wave);
     audio.waveStart();
     if (this.wave === 3) audio.bossAppear();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Scoring & combo streak                                              */
+  /* ------------------------------------------------------------------ */
+  loadBestScore(){
+    try {
+      return Number(localStorage.getItem('hm_best_score')) || 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  addScore(base, label = '', incCombo = true){
+    if (incCombo) {
+      this.combo++;
+      if (this.combo > this.bestCombo) this.bestCombo = this.combo;
+    }
+    const mult = incCombo ? Math.min(2, 1 + Math.floor(this.combo / 3) * 0.25) : 1;
+    const pts = Math.round(base * mult);
+    this.score += pts;
+    this.lastScoreGain = pts;
+    this.lastScoreLabel = label;
+    this.lastScoreT = 95;
+    if (this.score > this.bestScore) {
+      this.bestScore = this.score;
+      this.isNewBest = true;
+      try {
+        localStorage.setItem('hm_best_score', String(this.bestScore));
+      } catch (e) { /* ignore storage errors */ }
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -336,6 +377,8 @@ export class World {
     if (e.counted) return;
     e.counted = true;
     this.kills++;
+    const killPts = { foot: 150, lance: 200, reav: 300, revenant: 250, boss: 1500 }[e.k] || 150;
+    this.addScore(killPts, e.k === 'boss' ? 'Duelist Slain' : 'Foe Slain', true);
     const P = this.player;
     P.em = Math.min(6, P.em + 1);
     this.spawnSpark(e.x, e.y - 26, 16, '#ffe7b0', 5.5, 20, 1.6);
@@ -405,6 +448,7 @@ export class World {
     const mult = (P.stun > 0 ? 2 : 1) * SET.diff;
     const dealt = Math.max(1, Math.round(n * mult));
     P.hp -= dealt;
+    this.combo = 0;
     this.S.taken += dealt;
     this.dn(P.x, P.y - 10, dealt, 1);
     P.po = Math.min(100, P.po + po);
@@ -447,6 +491,7 @@ export class World {
         e.y += dy / d * 86;
         e.hp -= 4;
         this.S.hits += 1;
+        this.addScore(40, 'Shockwave', true);
         this.dn(e.x, e.y - 6, 4, 0);
         this.spawnSpark(e.x, e.y - 24, 10, '#ffe7b0', 5, 16, 1.6);
         addPosture(e, 24);
@@ -468,6 +513,7 @@ export class World {
       // ---- Deathblow on a staggered foe ----
       if (e.st === 's') {
         this.S.db++;
+        this.addScore(300, 'Deathblow', true);
         e.pips--;
         this.hitstop = Math.max(this.hitstop, 7);
         this.screenShake(14);
@@ -494,6 +540,7 @@ export class World {
       e.hp -= 8;
       e.flash = 5;
       this.S.hits += 1;
+      this.addScore(25, 'Strike', true);
       this.dn(e.x, e.y - 8, 8, 0);
       addPosture(e, e.k === 'boss' ? 9 : 12);
       this.spawnSpark(e.x, e.y - 28, 7, '#ffe7b0', 5, 14, 1.5);
@@ -541,6 +588,7 @@ export class World {
         if ((P.dx * tx + P.dy * ty) / tl > 0.35) {
           addPosture(e, 45);
           this.S.cn++;
+          this.addScore(220, 'Pierce Counter', true);
           P.em = Math.min(6, P.em + 1);
           this.spawnSpark(e.x, e.y - 26, 20, '#ff9a7a', 6.5, 22, 1.8);
           this.spawnText(P.x, P.y - 68, 'Pierce Counter', '#fff2b0', 64);
@@ -559,6 +607,7 @@ export class World {
     // 2. Hop over amber sweeps.
     if (P.hop > 0 && e.at === 'swp') {
       addPosture(e, 28);
+      this.addScore(120, 'Hop Over', true);
       this.spawnText(P.x, P.y - 68, 'Hop Over', '#ffd98a', 48);
       this.spawnSpark(P.x, P.y - 20, 12, '#ffe7b0', 4.5, 16, 1.5);
       this.hitstop = Math.max(this.hitstop, 2);
@@ -580,6 +629,7 @@ export class World {
       addPosture(e, pf ? 32 : 18);
       if (pf) {
         this.S.pf++;
+        this.addScore(150, 'Perfect Deflect', true);
         P.em = Math.min(6, P.em + 1);
         P.po = Math.max(0, P.po - 4);
         this.spawnText(P.x, P.y - 70, 'Perfect Deflect', '#fff2b0', 54);
@@ -590,6 +640,7 @@ export class World {
         this.spawnFlash(4);
         audio.perfect();
       } else {
+        this.addScore(60, 'Deflect', true);
         this.spawnText(P.x, P.y - 64, 'Deflect', '#d2e1ff', 38);
         this.screenShake(5);
         this.hitstop = Math.max(this.hitstop, 2);
@@ -802,6 +853,7 @@ export class World {
     if (P.flash > 0) P.flash--;
     if (P.revFx > 0) P.revFx--;
     if (this.reviveFx > 0) this.reviveFx--;
+    if (this.lastScoreT > 0) this.lastScoreT--;
     this.lowHpTint = P.hp < 30 ? Math.min(1, this.lowHpTint + 0.02) : Math.max(0, this.lowHpTint - 0.02);
     this.t++;
     this.S.t++;

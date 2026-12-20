@@ -702,32 +702,12 @@ export class Renderer {
     g.fillStyle = '#d4a24a';
     g.font = 'italic 15px Georgia';
     g.textAlign = 'center';
-    g.fillText(tips[(world.t / 375 | 0) % 4], this.w / 2, this.h - 46);
+    g.fillText(tips[(world.t / 375 | 0) % 4], this.w / 2, this.h - 68);
     g.restore();
   }
 
-  drawEndStats(world){
-    if (world.state === 'PLAYING' || (world.endT || 0) < 30) return;
-    const g = this.g;
-    const S = world.S;
-    const w = Math.min(540, this.w - 32);
-    const x = this.w / 2 - w / 2;
-    const y = this.h * 0.08;
-    const t = S.t / 60 | 0;
-    const ac = S.swings ? Math.round(S.hits / S.swings * 100) : 0;
-
-    g.fillStyle = 'rgba(10,8,6,.76)';
-    g.fillRect(x, y, w, 64);
-    g.strokeStyle = 'rgba(212,162,74,.55)';
-    g.lineWidth = 1;
-    g.strokeRect(x + 0.5, y + 0.5, w - 1, 63);
-
-    g.textAlign = 'center';
-    g.fillStyle = '#ece5d3';
-    g.font = '15px Georgia';
-    const mm = n => (n < 10 ? '0' : '') + n;
-    g.fillText('Time ' + (t / 60 | 0) + ':' + mm(t % 60) + '   Slain ' + world.kills + '   Deflects ' + S.df + ' (' + S.pf + ' perfect)', this.w / 2, y + 26);
-    g.fillText('Deathblows ' + S.db + '   Counters ' + S.cn + '   Dodges ' + S.dg + '   Accuracy ' + ac + '%', this.w / 2, y + 48);
+  drawEndStats(){
+    // End-of-run stats are rendered inside the DOM summary panel.
   }
 
   /* ------------------------------------------------------------------ */

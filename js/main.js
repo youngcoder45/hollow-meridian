@@ -1,7 +1,8 @@
 /**
  * Hollow Meridian — main entry.
  * Wires audio, input, assets, world simulation, and renderer together, runs the
- * game loop, and drives the DOM overlays (menu, HUD, game over, settings).
+ * game loop, and drives the DOM overlays (menu, HUD with hearts/score/stats,
+ * game over / victory summary, and settings).
  */
 import { Audio } from './audio.js';
 import { Input } from './input.js';
@@ -9,6 +10,24 @@ import { Assets } from './assets.js';
 import { World, MAX_WAVES } from './world.js';
 import { Renderer } from './render.js';
 import { loadSettings, saveSettings, SET } from './settings.js';
+
+const HEART_SVG = (full) => `
+  <svg class="heart ${full ? 'full' : 'empty'}" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
+      fill="${full ? '#d83a2c' : 'rgba(20, 14, 12, 0.7)'}"
+      stroke="${full ? '#f5b96b' : '#7b6a58'}"
+      stroke-width="1.6"/>
+  </svg>
+`;
+
+const fmtTime = (frames) => {
+  const secs = Math.max(0, Math.floor(frames / 60));
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+};
+
+const padScore = (n) => String(Math.max(0, Math.round(n))).padStart(5, '0');
 
 export class Game {
   constructor(){
@@ -21,6 +40,10 @@ export class Game {
 
     this.state = 'MENU'; // MENU | PLAYING | (world handles GAMEOVER / VICTORY)
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this._lastRev = -1;
+    this._lastEm = -1;
+    this._lastWave = -1;
+    this._lastPips = -1;
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -54,7 +77,6 @@ export class Game {
   }
 
   async boot(){
-    // Start painting arena & loading compact WebP sprite sheets immediately
     const loadPromise = this.assets.load();
     this.last = performance.now();
     requestAnimationFrame(t => this.loop(t));
@@ -74,16 +96,41 @@ export class Game {
     this.world.h = this.h;
   }
 
+  syncSoundLabels(){
+    const menuBtn = document.getElementById('btnSound');
+    const hudBtn = document.getElementById('btnSoundHud');
+    if (menuBtn) menuBtn.textContent = 'Sound: ' + (Audio.mute ? 'Off' : 'On');
+    if (hudBtn) hudBtn.textContent = Audio.mute ? 'Muted' : 'Sound';
+  }
+
   bindUI(){
     document.getElementById('btnStart').onclick = () => this.start();
     document.getElementById('btnControls').onclick = () => {
       document.getElementById('controls').classList.toggle('hidden');
     };
-    const snd = document.getElementById('btnSound');
-    snd.onclick = () => {
+    const toggleMute = () => {
       Audio.setMute(!Audio.mute);
-      snd.textContent = 'Sound: ' + (Audio.mute ? 'Off' : 'On');
+      this.syncSoundLabels();
     };
+    document.getElementById('btnSound').onclick = toggleMute;
+    document.getElementById('btnSoundHud').onclick = toggleMute;
+    document.getElementById('btnPauseHud').onclick = () => this.togglePause();
+
+    document.getElementById('abilityQ').onclick = () => {
+      const P = this.world.player;
+      if (this.state === 'PLAYING' && this.world.state === 'PLAYING' && !this.world.paused &&
+          P.em >= 2 && P.at <= 0 && P.dd <= 0 && P.stun <= 0) {
+        P.em -= 2;
+        P.shock = true;
+        P.at = 20;
+        P.atMax = 20;
+        P.atkCd = 14;
+        P.ab = 0;
+        Audio.shock();
+      }
+    };
+
+    document.getElementById('btnPlayAgain').onclick = () => this.start();
     document.getElementById('btnRestart').onclick = () => this.showMenu();
 
     // Settings panel (DOM overlay)
@@ -118,6 +165,7 @@ export class Game {
     sDiff.value = String(SET.diff);
     document.getElementById('volVal').textContent = Math.round(SET.vol * 100) + '%';
     document.getElementById('zoomVal').textContent = Math.round(SET.zoom * 100) + '%';
+    this.syncSoundLabels();
 
     document.getElementById('btnSettings').onclick = () => this.openSettings(false);
     document.getElementById('rs').onclick = () => this.closeSettings();
@@ -129,6 +177,10 @@ export class Game {
     Audio.init();
     this.state = 'PLAYING';
     this.world.reset();
+    this._lastRev = -1;
+    this._lastEm = -1;
+    this._lastWave = -1;
+    this._lastPips = -1;
     Audio.waveStart();
     document.getElementById('menu').classList.add('hidden');
     document.getElementById('controls').classList.add('hidden');
@@ -190,56 +242,137 @@ export class Game {
   }
 
   updateHUD(){
-    const P = this.world.player;
-    document.getElementById('barHp').style.width = Math.max(0, P.hp) / P.maxHp * 100 + '%';
-    document.getElementById('barPo').style.width = Math.max(0, P.po) / 100 * 100 + '%';
+    const W = this.world;
+    const P = W.player;
 
-    const el = document.getElementById('emblems');
-    el.innerHTML = '';
-    for (let i = 0; i < 6; i++) {
-      const b = document.createElement('div');
-      b.className = 'emblem' + (i < P.em ? ' filled' : '');
-      el.appendChild(b);
+    // Health bar + numeric value
+    const hpClamped = Math.max(0, Math.round(P.hp));
+    const hpBar = document.querySelector('.bar.health');
+    document.getElementById('barHp').style.width = (hpClamped / P.maxHp * 100) + '%';
+    document.getElementById('valHp').textContent = `${hpClamped}/${P.maxHp}`;
+    hpBar.classList.toggle('low', hpClamped > 0 && hpClamped < 30);
+
+    // Posture bar + broken label
+    const poClamped = Math.max(0, Math.min(100, Math.round(P.po)));
+    document.getElementById('barPo').style.width = (P.stun > 0 ? 100 : poClamped) + '%';
+    const labelPo = document.getElementById('labelPo');
+    if (P.stun > 0) {
+      labelPo.textContent = 'Posture Broken';
+      labelPo.classList.add('broken');
+      document.getElementById('valPo').textContent = 'STUN';
+    } else {
+      labelPo.textContent = 'Posture';
+      labelPo.classList.remove('broken');
+      document.getElementById('valPo').textContent = `${poClamped}%`;
     }
 
-    const res = document.getElementById('resurrect');
-    res.innerHTML = '';
-    for (let i = 0; i < 3; i++) {
-      const c = document.createElement('div');
-      c.className = 'charge' + (i < P.rev ? ' lit' : '');
-      res.appendChild(c);
+    // Lives rendered as crisp SVG hearts (only re-render on change)
+    if (P.rev !== this._lastRev) {
+      const res = document.getElementById('resurrect');
+      let html = '';
+      for (let i = 0; i < 3; i++) html += HEART_SVG(i < P.rev);
+      res.innerHTML = html;
+      document.getElementById('livesCount').textContent = `${P.rev}/3`;
+      if (this._lastRev !== -1) {
+        const idx = Math.max(0, Math.min(2, P.rev > this._lastRev ? P.rev - 1 : P.rev));
+        const heart = res.children[idx];
+        if (heart) {
+          heart.classList.add('pulse');
+          setTimeout(() => heart.classList.remove('pulse'), 220);
+        }
+      }
+      this._lastRev = P.rev;
+    }
+
+    // Spirit emblems (diamond pips + numeric readout)
+    if (P.em !== this._lastEm) {
+      const el = document.getElementById('emblems');
+      el.innerHTML = '';
+      for (let i = 0; i < 6; i++) {
+        const b = document.createElement('div');
+        b.className = 'emblem' + (i < P.em ? ' filled' : '');
+        el.appendChild(b);
+      }
+      document.getElementById('valEm').textContent = `${P.em}/6`;
+      this._lastEm = P.em;
     }
 
     const q = document.getElementById('abilityQ');
     q.className = 'ability' + (P.em >= 2 ? ' ready' : '');
-    document.getElementById('wave').textContent = `Wave ${Math.min(MAX_WAVES, this.world.wave + 1)} of ${MAX_WAVES}`;
 
-    const boss = this.world.enemies.find(e => e.k === 'boss' && !e.dead);
+    // Top-center scoreboard & wave progress
+    document.getElementById('scoreVal').textContent = padScore(W.score || 0);
+    document.getElementById('bestVal').textContent = padScore(W.bestScore || 0);
+    const waveDisplay = Math.min(MAX_WAVES, W.wave + 1);
+    document.getElementById('wave').textContent = `Wave ${waveDisplay} / ${MAX_WAVES}`;
+    if (waveDisplay !== this._lastWave) {
+      const wp = document.getElementById('wavePips');
+      wp.innerHTML = '';
+      for (let i = 1; i <= MAX_WAVES; i++) {
+        const d = document.createElement('span');
+        d.className = 'wave-pip' + (i < waveDisplay ? ' done' : (i === waveDisplay ? ' current' : ''));
+        wp.appendChild(d);
+      }
+      this._lastWave = waveDisplay;
+    }
+    document.getElementById('hudTime').textContent = fmtTime(W.S.t);
+    const aliveCount = W.enemies.filter(e => !e.dead || e.reviveT > 0).length;
+    document.getElementById('hudFoes').textContent = aliveCount === 1 ? '1 foe' : `${aliveCount} foes`;
+
+    // Top-right combat tally
+    document.getElementById('stKills').textContent = W.kills;
+    document.getElementById('stDeflects').textContent = W.S.df;
+    document.getElementById('stPerfect').textContent = W.S.pf;
+    document.getElementById('stCounters').textContent = W.S.cn;
+    document.getElementById('stStreak').textContent = `${W.combo || 0}×`;
+
+    // Boss bar
+    const boss = W.enemies.find(e => e.k === 'boss' && !e.dead);
     const bossDOM = document.getElementById('boss');
     if (boss) {
       bossDOM.classList.remove('hidden');
       document.getElementById('bossName').textContent = boss.name || 'Matsuri, the Lantern Duelist';
-      document.getElementById('barBossHp').style.width = Math.max(0, boss.hp) / boss.mhp * 100 + '%';
-      document.getElementById('barBossPo').style.width = Math.max(0, boss.po) / 100 * 100 + '%';
-      const pips = document.getElementById('bossPips');
-      pips.innerHTML = '';
-      for (let i = 0; i < 2; i++) {
-        const p = document.createElement('div');
-        p.className = 'pip' + (i < boss.pips ? ' lit' : '');
-        pips.appendChild(p);
+      document.getElementById('bossPhase').textContent = boss.phase === 2 ? 'Phase II' : 'Phase I';
+      const bhp = Math.max(0, Math.round(boss.hp));
+      document.getElementById('barBossHp').style.width = (bhp / boss.mhp * 100) + '%';
+      document.getElementById('barBossPo').style.width = (Math.max(0, boss.po) / 100 * 100) + '%';
+      document.getElementById('valBossHp').textContent = `${bhp} / ${boss.mhp}`;
+      if (boss.pips !== this._lastPips) {
+        const pips = document.getElementById('bossPips');
+        pips.innerHTML = '';
+        for (let i = 0; i < 2; i++) {
+          const p = document.createElement('div');
+          p.className = 'pip' + (i < boss.pips ? ' lit' : '');
+          pips.appendChild(p);
+        }
+        this._lastPips = boss.pips;
       }
     } else {
       bossDOM.classList.add('hidden');
+      this._lastPips = -1;
     }
 
-    if (this.world.state === 'GAMEOVER' || this.world.state === 'VICTORY') {
+    // Score / combo feedback toast
+    const toast = document.getElementById('scoreToast');
+    toast.classList.toggle('boss-active', !!boss);
+    if (W.lastScoreT > 0 && W.lastScoreGain > 0 && W.state === 'PLAYING') {
+      toast.classList.remove('hidden');
+      document.getElementById('toastPts').textContent = `+${W.lastScoreGain}`;
+      document.getElementById('toastLabel').textContent = W.lastScoreLabel || '';
+      document.getElementById('toastChain').textContent = W.combo >= 3 ? `${W.combo}× chain` : '';
+    } else {
+      toast.classList.add('hidden');
+    }
+
+    // Game over / Victory modal
+    if (W.state === 'GAMEOVER' || W.state === 'VICTORY') {
       const go = document.getElementById('gameover');
       go.classList.remove('hidden');
       document.getElementById('hud').classList.add('hidden');
       const title = document.getElementById('goTitle');
       const sub = document.getElementById('goSub');
       const hint = document.getElementById('goHint');
-      if (this.world.state === 'VICTORY') {
+      if (W.state === 'VICTORY') {
         title.textContent = '勝';
         title.className = 'big win';
         sub.textContent = 'The Lantern Duelist is slain.';
@@ -248,6 +381,19 @@ export class Game {
         title.className = 'big';
         sub.textContent = 'You fell.';
       }
+      document.getElementById('endScore').textContent = (W.score || 0).toLocaleString();
+      document.getElementById('endBest').textContent = (W.bestScore || 0).toLocaleString();
+      document.getElementById('endNewBest').classList.toggle('hidden', !W.isNewBest || !(W.score > 0));
+      document.getElementById('endTime').textContent = fmtTime(W.S.t);
+      document.getElementById('endWave').textContent = `${waveDisplay}/${MAX_WAVES}`;
+      document.getElementById('endKills').textContent = W.kills;
+      document.getElementById('endDeflects').textContent = W.S.df;
+      document.getElementById('endPerfect').textContent = W.S.pf;
+      document.getElementById('endDeathblows').textContent = W.S.db;
+      document.getElementById('endCounters').textContent = W.S.cn;
+      document.getElementById('endStreak').textContent = `${W.bestCombo || 0}×`;
+      const acc = W.S.swings ? Math.round((W.S.hits / W.S.swings) * 100) : 0;
+      document.getElementById('endAcc').textContent = `${acc}%`;
       hint.textContent = 'Press R to return to the menu.';
     }
   }
