@@ -1,12 +1,12 @@
 /**
- * Hollow Meridian &mdash; main entry.
- * Wires audio, input, world simulation and renderer together, runs the
- * game loop and drives the DOM overlays (menu, HUD, game over, settings).
+ * Hollow Meridian — main entry.
+ * Wires audio, input, assets, world simulation, and renderer together, runs the
+ * game loop, and drives the DOM overlays (menu, HUD, game over, settings).
  */
 import { Audio } from './audio.js';
 import { Input } from './input.js';
 import { Assets } from './assets.js';
-import { World } from './world.js';
+import { World, MAX_WAVES } from './world.js';
 import { Renderer } from './render.js';
 import { loadSettings, saveSettings, SET } from './settings.js';
 
@@ -16,9 +16,8 @@ export class Game {
     this.ctx = this.canvas.getContext('2d');
 
     this.assets = new Assets();
-    this.assets.makeWorld();
     this.renderer = new Renderer(this.canvas, this.assets);
-    this.world = new World(this.canvas.clientWidth, this.canvas.clientHeight);
+    this.world = new World(this.canvas.clientWidth || window.innerWidth, this.canvas.clientHeight || window.innerHeight);
 
     this.state = 'MENU'; // MENU | PLAYING | (world handles GAMEOVER / VICTORY)
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -34,38 +33,36 @@ export class Game {
     this.canvas.addEventListener('mouseup', e => Input.handleMouseBtn(e.button, false));
 
     this.menuTime = 0;
-    this.menuCam = { x: 0, y: 40, z: 1.25, ky: 0.62 };
+    this.menuCam = { x: 40, y: 20, z: 1.08, ky: 0.66 };
 
     loadSettings();
     this.bindUI();
 
-    // global pause toggle (only during active play) and R return after end
+    // global pause toggle (during active play) and R return after end
     window.addEventListener('keydown', e => {
       if ((e.code === 'Escape' || e.code === 'KeyP') && this.state === 'PLAYING' &&
           this.world.state === 'PLAYING'){
         if (!this.world.paused) this.togglePause();
         else this.closeSettings();
-      } else if (e.code === 'KeyR' &&
+      } else if (e.code === 'KeyR' && this.state === 'PLAYING' &&
           (this.world.state === 'GAMEOVER' || this.world.state === 'VICTORY')){
         this.showMenu();
       }
     });
 
-    this.loadAndStart();
+    this.boot();
   }
 
-  async loadAndStart(){
-    try {
-      await Promise.all([
-        this.assets.loadSprites(),
-        this.renderer.loadSpriteAssets()
-      ]);
-      console.log('All assets loaded successfully');
-    } catch (error) {
-      console.warn('Failed to load all assets, using procedural fallback:', error);
-    }
+  async boot(){
+    // Start painting arena & loading compact WebP sprite sheets immediately
+    const loadPromise = this.assets.load();
     this.last = performance.now();
     requestAnimationFrame(t => this.loop(t));
+    try {
+      await loadPromise;
+    } catch (error) {
+      console.warn('Some sprite assets failed to load, using fallback figures:', error);
+    }
   }
 
   resize(){
@@ -80,8 +77,7 @@ export class Game {
   bindUI(){
     document.getElementById('btnStart').onclick = () => this.start();
     document.getElementById('btnControls').onclick = () => {
-      const c = document.getElementById('controls');
-      c.classList.toggle('hidden');
+      document.getElementById('controls').classList.toggle('hidden');
     };
     const snd = document.getElementById('btnSound');
     snd.onclick = () => {
@@ -91,7 +87,6 @@ export class Game {
     document.getElementById('btnRestart').onclick = () => this.showMenu();
 
     // Settings panel (DOM overlay)
-    const pm = document.getElementById('pm');
     const sVol = document.getElementById('s_vol');
     const sZoom = document.getElementById('s_zoom');
     const sShake = document.getElementById('s_shake');
@@ -108,7 +103,7 @@ export class Game {
       SET.diff = Number(sDiff.value);
       document.getElementById('volVal').textContent = Math.round(SET.vol * 100) + '%';
       document.getElementById('zoomVal').textContent = Math.round(SET.zoom * 100) + '%';
-      if (Audio.master) Audio.master.gain.value = Audio.mute ? 0 : SET.vol;
+      Audio.setVolume(SET.vol);
       saveSettings();
     };
 
@@ -121,10 +116,12 @@ export class Game {
     sAtm.value = String(SET.atm);
     sDmg.value = String(SET.dmg);
     sDiff.value = String(SET.diff);
+    document.getElementById('volVal').textContent = Math.round(SET.vol * 100) + '%';
+    document.getElementById('zoomVal').textContent = Math.round(SET.zoom * 100) + '%';
 
     document.getElementById('btnSettings').onclick = () => this.openSettings(false);
     document.getElementById('rs').onclick = () => this.closeSettings();
-    document.getElementById('rt').onclick = () => { this.closeSettings(); this.world.reset(); };
+    document.getElementById('rt').onclick = () => { this.closeSettings(); this.start(); };
     document.getElementById('qt').onclick = () => { this.closeSettings(); this.showMenu(); };
   }
 
@@ -132,6 +129,7 @@ export class Game {
     Audio.init();
     this.state = 'PLAYING';
     this.world.reset();
+    Audio.waveStart();
     document.getElementById('menu').classList.add('hidden');
     document.getElementById('controls').classList.add('hidden');
     document.getElementById('hud').classList.remove('hidden');
@@ -149,6 +147,7 @@ export class Game {
     document.getElementById('pm').classList.add('hidden');
     this.world.player.reset();
     this.world.enemies = [];
+    this.world.hazards = [];
     this.world.paused = false;
   }
 
@@ -172,22 +171,17 @@ export class Game {
   }
 
   loop(now){
-    const dt = (now - this.last) / 1000;
+    const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
 
-    if (this.state === 'MENU'){
+    if (this.state === 'MENU') {
       this.menuTime += dt * 60;
-      const drift = Math.sin(this.menuTime * 0.0012) * 50;
-      this.menuCam.x = drift;
-      this.menuCam.y = 40 + Math.cos(this.menuTime * 0.0008) * 20;
+      this.menuCam.x = 40 + Math.sin(this.menuTime * 0.008) * 32;
+      this.menuCam.y = 20 + Math.cos(this.menuTime * 0.006) * 16;
       this.renderer.drawAttractor(this.menuTime, this.menuCam);
-    } else if (this.world.state === 'PLAYING'){
-      this.world.update(Input, Audio);
-      this.renderer.draw(this.world, Input);
-      this.updateHUD();
     } else {
-      this.world.dT = (this.world.dT || 0) + 1;
-      this.renderer.draw(this.world, Input);
+      this.world.update(Input, Audio);
+      this.renderer.draw(this.world);
       this.updateHUD();
     }
 
@@ -202,7 +196,7 @@ export class Game {
 
     const el = document.getElementById('emblems');
     el.innerHTML = '';
-    for (let i = 0; i < 6; i++){
+    for (let i = 0; i < 6; i++) {
       const b = document.createElement('div');
       b.className = 'emblem' + (i < P.em ? ' filled' : '');
       el.appendChild(b);
@@ -210,7 +204,7 @@ export class Game {
 
     const res = document.getElementById('resurrect');
     res.innerHTML = '';
-    for (let i = 0; i < 3; i++){
+    for (let i = 0; i < 3; i++) {
       const c = document.createElement('div');
       c.className = 'charge' + (i < P.rev ? ' lit' : '');
       res.appendChild(c);
@@ -218,18 +212,18 @@ export class Game {
 
     const q = document.getElementById('abilityQ');
     q.className = 'ability' + (P.em >= 2 ? ' ready' : '');
-    document.getElementById('wave').textContent = `Wave ${this.world.wave} of 4`;
+    document.getElementById('wave').textContent = `Wave ${Math.min(MAX_WAVES, this.world.wave + 1)} of ${MAX_WAVES}`;
 
     const boss = this.world.enemies.find(e => e.k === 'boss' && !e.dead);
     const bossDOM = document.getElementById('boss');
-    if (boss){
+    if (boss) {
       bossDOM.classList.remove('hidden');
-      document.getElementById('bossName').textContent = 'Matsuri, the Lantern Duelist';
+      document.getElementById('bossName').textContent = boss.name || 'Matsuri, the Lantern Duelist';
       document.getElementById('barBossHp').style.width = Math.max(0, boss.hp) / boss.mhp * 100 + '%';
       document.getElementById('barBossPo').style.width = Math.max(0, boss.po) / 100 * 100 + '%';
       const pips = document.getElementById('bossPips');
       pips.innerHTML = '';
-      for (let i = 0; i < 2; i++){
+      for (let i = 0; i < 2; i++) {
         const p = document.createElement('div');
         p.className = 'pip' + (i < boss.pips ? ' lit' : '');
         pips.appendChild(p);
@@ -238,14 +232,14 @@ export class Game {
       bossDOM.classList.add('hidden');
     }
 
-    if (this.world.state === 'GAMEOVER' || this.world.state === 'VICTORY'){
+    if (this.world.state === 'GAMEOVER' || this.world.state === 'VICTORY') {
       const go = document.getElementById('gameover');
       go.classList.remove('hidden');
       document.getElementById('hud').classList.add('hidden');
       const title = document.getElementById('goTitle');
       const sub = document.getElementById('goSub');
       const hint = document.getElementById('goHint');
-      if (this.world.state === 'VICTORY'){
+      if (this.world.state === 'VICTORY') {
         title.textContent = '勝';
         title.className = 'big win';
         sub.textContent = 'The Lantern Duelist is slain.';
@@ -259,7 +253,6 @@ export class Game {
   }
 }
 
-// Boot
 window.addEventListener('DOMContentLoaded', () => {
   new Game();
 });
