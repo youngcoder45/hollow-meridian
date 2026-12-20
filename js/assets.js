@@ -1,18 +1,151 @@
 /**
- * Hollow Meridian &mdash; enhanced assets.
- * Includes both procedurally painted backgrounds AND character sprite images
- * for much richer visuals.
+ * Hollow Meridian — assets.
+ *
+ * Two kinds of art are prepared here:
+ *   1. A hand-painted (procedural, canvas) misty autumn Sengoku arena with
+ *      maple trees, stone lanterns, banners and a torii gate.  It is painted
+ *      once at load time, with no external files required.
+ *   2. Character sprite sheets generated from the art in assets/ (see
+ *      tools/prepare_sprites.py).  Sheets are loaded as images and recoloured
+ *      variants are baked into offscreen canvases for each enemy archetype.
+ *
+ * If any sprite image fails to load the game keeps running with the
+ * procedural fallback figures in render.js.
  */
+import { SPRITE_SHEETS, ANIMATED_ASSETS } from './sprite-manifest.js';
+
 const PI2 = Math.PI * 2;
+
+/* Recolour palettes for enemy archetypes (luminance-tinted). */
+const TINTS = {
+  steel:   [150, 178, 214],   // Ashen Footman
+  crimson: [236, 108, 88],    // Hook-Spear Lancer
+  ember:   [255, 140, 66],    // Hollow Reaver
+  ghost:   [130, 235, 220]    // Lantern Revenant
+};
+
+const TINT_MIX = 0.12; // keep a touch of the original warmth
 
 export class Assets {
   constructor(){
-    this.world = null;   // painted arena background
-    this.images = {};
-    this.imagePromises = {};
+    this.world = null;          // painted arena background canvas
+    this.worldW = 3000;
+    this.worldH = 2600;
+    this.props = [];            // trees, lanterns, banners, torii
+    this.lights = [];           // warm lantern light positions
+    this.trees = [];            // baked maple tree canvases
+    this.raw = {};              // loaded sprite sheet images by name
+    this.tinted = {};           // recoloured sheet canvases
+    this.animatedRevenant = null;
     this.loaded = false;
+    this.spritesReady = false;
+    this.tintCfg = TINTS;
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Loading                                                             */
+  /* ------------------------------------------------------------------ */
+  async load(onProgress){
+    this.makeWorld();
+    this.makeTrees();
+    this.makeProps();
+
+    const jobs = [];
+    for (const name of Object.keys(SPRITE_SHEETS)) {
+      jobs.push(this.loadImage(name, SPRITE_SHEETS[name].url));
+    }
+    jobs.push(this.loadAnimated());
+
+    let done = 0;
+    const tick = () => {
+      done++;
+      if (onProgress) onProgress(done / jobs.length);
+    };
+    await Promise.all(jobs.map(p => p.then(tick, tick)));
+
+    this.spritesReady = Object.keys(this.raw).length > 0;
+    if (this.spritesReady) this.bakeTints();
+    this.loaded = true;
+    return this.spritesReady;
+  }
+
+  loadImage(name, url){
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => { this.raw[name] = img; resolve(img); };
+      img.onerror = () => reject(new Error('Failed to load ' + url));
+      img.src = url;
+    });
+  }
+
+  loadAnimated(){
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => { this.animatedRevenant = img; resolve(img); };
+      img.onerror = () => reject(new Error('Failed to load animated sprite'));
+      img.src = ANIMATED_ASSETS.revenant;
+    });
+  }
+
+  /* Bake recoloured sheets for every enemy archetype before play starts. */
+  bakeTints(){
+    const needed = {
+      steel:   ['villain_idle', 'villain_attack'],
+      crimson: ['villain_idle', 'villain_attack'],
+      ember:   ['villain_idle', 'villain_attack'],
+      ghost:   ['revenant_attack']
+    };
+    for (const tint of Object.keys(needed)) {
+      for (const sheet of needed[tint]) {
+        const img = this.raw[sheet];
+        if (!img) continue;
+        this.tinted[sheet + ':' + tint] = this.tintImage(img, TINTS[tint]);
+      }
+    }
+  }
+
+  tintImage(img, rgb){
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const x = c.getContext('2d');
+    x.drawImage(img, 0, 0);
+    const [cr, cg, cb] = rgb;
+    try {
+      const d = x.getImageData(0, 0, w, h);
+      const a = d.data;
+      const k = 1.05 / 150;
+      for (let i = 0; i < a.length; i += 4) {
+        if (a[i + 3] === 0) continue;
+        const lum = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
+        a[i]     = Math.min(255, (lum * cr * k) * (1 - TINT_MIX) + a[i] * TINT_MIX);
+        a[i + 1] = Math.min(255, (lum * cg * k) * (1 - TINT_MIX) + a[i + 1] * TINT_MIX);
+        a[i + 2] = Math.min(255, (lum * cb * k) * (1 - TINT_MIX) + a[i + 2] * TINT_MIX);
+      }
+      x.putImageData(d, 0, 0);
+    } catch (e) {
+      // getImageData can taint on file:// in some browsers — flat overlay.
+      x.globalCompositeOperation = 'source-atop';
+      x.globalAlpha = 0.38;
+      x.fillStyle = `rgb(${cr},${cg},${cb})`;
+      x.fillRect(0, 0, w, h);
+    }
+    return c;
+  }
+
+  /* Returns a drawable (Image or canvas) for a sheet + tint. */
+  getSheet(name, tint){
+    if (tint && tint !== 'gold' && tint !== 'none') {
+      const t = this.tinted[name + ':' + tint];
+      if (t) return t;
+    }
+    return this.raw[name] || null;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Seeded random helper                                                */
+  /* ------------------------------------------------------------------ */
   srng(seed){
     let s = seed >>> 0;
     return () => {
@@ -21,409 +154,385 @@ export class Assets {
     };
   }
 
-  // Load actual sprite images
-  loadSprites(){
-    const spriteUrls = {
-      heroIdle: 'assets/hero.idle.png',
-      heroWalk: 'assets/hero_walk.png',
-      villainIdle: 'assets/villain_idle.png',
-      villainAttack: 'assets/villian_attack.png'
-    };
-    
-    const promises = [];
-    for (const key in spriteUrls) {
-      promises.push(this.loadImage(spriteUrls[key]).then(img => {
-        this.images[key] = img;
-      }));
-    }
-    
-    return Promise.all(promises).then(() => {
-      this.loaded = true;
-      console.log('All sprite assets loaded successfully');
-    });
-  }
-
-  // Generic image loader
-  loadImage(url) {
-    if (this.images[url]) return Promise.resolve(this.images[url]);
-    if (this.imagePromises[url]) return this.imagePromises[url];
-    
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        this.images[url] = img;
-        console.log(`Loaded sprite: ${url}`);
-        resolve(img);
-      };
-      img.onerror = (e) => {
-        console.warn(`Failed to load sprite: ${url}`, e);
-        reject(new Error(`Failed to load sprite: ${url}`));
-      };
-      img.src = `${url}?v=${Date.now()}`; // Cache busting
-    });
-  }
-
-  // Keep the original world generation
-  makeWorld(){
-    const c = document.createElement('canvas');
-    c.width = 2400;
-    c.height = 1600;
-    const x = c.getContext('2d');
-    const r = this.srng(11);
-    this.makeSky(x, r);
-    this.makeMountains(x, r);
-    this.makeTorii(x);
-    this.makeGround(x);
-    this.makeTrees(x, r);
-    this.makeLanterns(x, r);
-    this.makeArenaBoundary(x);
-    this.makeParticles(x, r);
-    this.world = c;
-  }
-  
-  makeSky(c, r) {
-    const sky = c.createLinearGradient(0, 0, 0, 1600);
-    sky.addColorStop(0, '#090706');
-    sky.addColorStop(0.5, '#1b130f');
-    sky.addColorStop(0.85, '#422e24');
-    sky.addColorStop(1, '#7a503c');
-    c.fillStyle = sky;
-    c.fillRect(0, 0, 2400, 1600);
-  }
-  
-  makeMountains(c, r) {
-    c.fillStyle = '#0e0b09';
-    c.beginPath();
-    c.moveTo(0, 720);
-    for (let i = 1; i <= 24; i++) {
-      const mx = (i / 24) * 2400;
-      const my = 720 - 115 * Math.sin(i * 1.6) - 55 * r() * Math.sin(i * 1.1);
-      c.lineTo(mx, my);
-    }
-    c.lineTo(2400, 720);
-    c.fill();
-  }
-  
-  makeTorii(c) {
-    // Torii gate at the back center
-    c.fillStyle = '#8b1a14';
-    c.fillRect(1200 - 27, 860, 54, 150);
-    c.fillRect(1200 - 27, 870, 54, 110);
-    c.fillRect(1200 - 64, 880, 100, 12);
-    c.fillRect(1200 - 58, 892, 88, 10);
-    c.fillStyle = '#5a100e';
-    c.fillRect(1200 - 54, 880, 16, 12);
-  }
-  
-  makeGround(c) {
-    c.fillStyle = '#130f0c';
-    c.fillRect(0, 920, 2400, 680);
-  }
-  
-  makeTrees(c, r) {
-    const arenaR = 560;
-    const cx = 1200, cy = 1130;
-    for (let i = 0; i < 11; i++) {
-      const a = (i / 11) * PI2 + (r() - 0.5) * 0.5;
-      const d = arenaR + 80 + r() * 150;
-      const tx = cx + Math.cos(a) * d;
-      const ty = cy + Math.sin(a) * d * 0.72;
-      this.drawTree(c, tx, ty, 0.8 + r() * 0.5, r());
-    }
-  }
-  
-  drawTree(c, tx, ty, scale, r) {
-    c.save();
-    c.translate(tx, ty);
-    c.rotate((r - 0.5) * 0.3);
-    // trunk
-    c.fillStyle = '#261c14';
-    c.beginPath();
-    c.moveTo(-10 * scale, 0);
-    c.lineTo(-4 * scale, -135 * scale);
-    c.lineTo(4 * scale, -135 * scale);
-    c.lineTo(10 * scale, 0);
-    c.fill();
-    // foliage clusters
-    const cols = ['#7d1a14', '#b5321f', '#d9632a', '#a82a20'];
-    for (let i = 0; i < 18; i++) {
-      const ax = (r() - 0.5) * 60 * scale;
-      const ay = -75 * scale + (r() - 0.5) * 45 * scale;
-      const rad = 16 * scale + r() * 26 * scale;
-      const gr = c.createRadialGradient(ax - rad * 0.3, ay - rad * 0.3, 2, ax, ay, rad);
-      gr.addColorStop(0, cols[(r() * 4) | 0]);
-      gr.addColorStop(1, cols[0]);
-      c.fillStyle = gr;
-      c.beginPath();
-      c.arc(ax, ay, rad, 0, PI2);
-      c.fill();
-    }
-    c.restore();
-  }
-  
-  makeLanterns(c, r) {
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * PI2 + (r() - 0.5) * 0.35;
-      const d = 560 + 35 + r() * 70;
-      const lx = 1200 + Math.cos(a) * d;
-      const ly = 1130 + Math.sin(a) * d * 0.72 + 14;
-      this.drawLantern(c, lx, ly, 0.65 + r() * 0.55);
-    }
-  }
-  
-  drawLantern(c, lx, ly, scale) {
-    c.save();
-    c.translate(lx, ly);
-    c.scale(scale, scale);
-    // post
-    c.fillStyle = '#4a3e35';
-    c.fillRect(-6, 0, 12, 62);
-    // body
-    c.fillStyle = '#6b5b4e';
-    c.beginPath();
-    c.moveTo(-19, 62);
-    c.lineTo(-14, 32);
-    c.lineTo(0, 18);
-    c.lineTo(14, 32);
-    c.lineTo(19, 62);
-    c.fill();
-    // roof
-    c.fillStyle = '#3a2e26';
-    c.beginPath();
-    c.moveTo(-24, 32);
-    c.lineTo(0, 10);
-    c.lineTo(24, 32);
-    c.fill();
-    // glow
-    const gr = c.createRadialGradient(0, 40, 2, 0, 40, 24);
-    gr.addColorStop(0, 'rgba(235, 170, 90, 0.55)');
-    gr.addColorStop(1, 'rgba(235, 170, 90, 0)');
-    c.fillStyle = gr;
-    c.beginPath();
-    c.arc(0, 40, 24, 0, PI2);
-    c.fill();
-    c.restore();
-  }
-  
-  makeArenaBoundary(c) {
-    c.strokeStyle = 'rgba(130, 98, 78, 0.5)';
-    c.lineWidth = 7;
-    c.beginPath();
-    c.arc(1200, 1130, 560 + 24, 0, PI2);
-    c.stroke();
-    c.strokeStyle = 'rgba(35, 27, 22, 0.75)';
-    c.lineWidth = 3;
-    c.beginPath();
-    c.arc(1200, 1130, 560 - 12, 0, PI2);
-    c.stroke();
-  }
-  
-  makeParticles(c, r) {
-    for (let i = 0; i < 1100; i++) {
-      const a = r() * 7;
-      const d = Math.sqrt(r()) * 540;
-      if (r() < 0.55) d = 380 + r() * 160;
-      c.fillStyle = ['#7d1a14', '#b5321f', '#d9632a', '#e39a35'][(r() * 4) | 0];
-      c.globalAlpha = 0.8;
-      c.save();
-      c.translate(Math.cos(a) * d, Math.sin(a) * d);
-      c.rotate(r() * 7);
-      c.beginPath();
-      c.ellipse(0, 0, 2.5 + r() * 3, 1.2 + r() * 1.6, 0, 0, PI2);
-      c.fill();
-      c.restore();
-    }
-    c.globalAlpha = 1;
-  }
-}
-
   /* ------------------------------------------------------------------ */
-  /* World background: misty autumn Sengoku arena                       */
+  /* Painted arena (world-space canvas centred on the origin)            */
   /* ------------------------------------------------------------------ */
   makeWorld(){
+    const GHW = this.worldW / 2;
+    const GHH = this.worldH / 2;
     const c = document.createElement('canvas');
-    c.width = 2400;
-    c.height = 1600;
+    c.width = this.worldW;
+    c.height = this.worldH;
     const x = c.getContext('2d');
-    const r = this.srng(11);
+    const r = this.srng(7);
+    const LC = ['#7d1a14', '#b5321f', '#d9632a', '#e39a35', '#8f2318'];
+    const ARENA = 540;
 
-    // Sky: deep autumn night fading to a warm misty horizon.
-    const sky = x.createLinearGradient(0, 0, 0, 1600);
-    sky.addColorStop(0, '#090706');
-    sky.addColorStop(0.5, '#1b130f');
-    sky.addColorStop(0.85, '#422e24');
-    sky.addColorStop(1, '#7a503c');
-    x.fillStyle = sky;
-    x.fillRect(0, 0, 2400, 1600);
+    x.translate(GHW, GHH);
 
-    // Horizon glow behind the torii (dawn / lantern light).
-    const glow = x.createRadialGradient(1200, 1060, 40, 1200, 1060, 800);
-    glow.addColorStop(0, 'rgba(180, 120, 75, 0.45)');
-    glow.addColorStop(0.45, 'rgba(180, 120, 75, 0.14)');
-    glow.addColorStop(1, 'rgba(180, 120, 75, 0)');
-    x.fillStyle = glow;
-    x.fillRect(0, 620, 2400, 560);
+    // Dark forest floor fading toward the edges.
+    const base = x.createRadialGradient(0, 0, 200, 0, 0, GHW);
+    base.addColorStop(0, '#1b1510');
+    base.addColorStop(0.45, '#15100c');
+    base.addColorStop(1, '#0d0a08');
+    x.fillStyle = base;
+    x.fillRect(-GHW, -GHH, GHW * 2, GHH * 2);
 
-    // Distant mountain silhouettes.
-    x.fillStyle = '#0e0b09';
-    x.beginPath();
-    x.moveTo(0, 720);
-    for (let i = 1; i <= 24; i++) {
-      const mx = (i / 24) * 2400;
-      const my = 720 - 115 * Math.sin(i * 1.6) - 55 * r() * Math.sin(i * 1.1);
-      x.lineTo(mx, my);
-    }
-    x.lineTo(2400, 720);
-    x.fill();
-
-    // Torii gate at the back of the arena.
-    this.drawTorii(x, 1200, 880, 1.0);
-
-    // Ground.
-    x.fillStyle = '#130f0c';
-    x.fillRect(0, 920, 2400, 680);
-
-    // Winding stone approach path.
-    x.fillStyle = '#261f1a';
-    x.beginPath();
-    x.moveTo(0, 1590);
-    x.bezierCurveTo(450, 1280, 850, 1120, 1200, 980);
-    x.bezierCurveTo(1550, 1120, 1950, 1280, 2400, 1590);
-    x.lineTo(2400, 1600);
-    x.lineTo(0, 1600);
-    x.fill();
-
-    // Grass tufts (kept clear of the arena floor).
-    for (let i = 0; i < 150; i++) {
-      const gx = r() * 2400;
-      const gy = 920 + r() * 640;
-      if (Math.hypot(gx - 1200, gy - 1130) < 610) continue;
-      x.fillStyle = r() > 0.5 ? '#3a5a36' : '#2d452a';
-      x.beginPath();
-      x.ellipse(gx, gy, 6 + r() * 11, 3 + r() * 6, r() * 1.3, 0, PI2);
-      x.fill();
+    // Mottled soil texture.
+    for (let i = 0; i < 6500; i++) {
+      x.fillStyle = `rgba(${30 + r() * 34 | 0},${24 + r() * 24 | 0},${15 + r() * 12 | 0},${0.35 + r() * 0.4})`;
+      const px = (r() - 0.5) * GHW * 2;
+      const py = (r() - 0.5) * GHH * 2;
+      x.fillRect(px, py, 2 + r() * 6, 1 + r() * 3);
     }
 
-    // Fallen maple leaves around the edge.
-    const leafCols = ['#7d1a14', '#b5321f', '#d9632a', '#e39a35'];
-    for (let i = 0; i < 320; i++) {
-      const lx = r() * 2400;
-      const ly = 920 + r() * 700;
-      if (Math.hypot(lx - 1200, ly - 1130) < 620) continue;
-      x.fillStyle = leafCols[(r() * 4) | 0];
-      x.globalAlpha = 0.45 + r() * 0.5;
+    // Grass tufts around (and far beyond) the ring.
+    for (let i = 0; i < 2400; i++) {
+      const a = r() * PI2;
+      const d = ARENA + 8 + r() * 900;
+      const gx = Math.cos(a) * d;
+      const gy = Math.sin(a) * d;
+      x.strokeStyle = `rgba(${42 + r() * 45 | 0},${58 + r() * 42 | 0},${32 + r() * 20 | 0},${0.55 + r() * 0.35})`;
+      x.lineWidth = 1 + r() * 0.8;
       x.beginPath();
-      x.ellipse(lx, ly, 1.5 + r() * 2.5, 1 + r() * 1.5, r() * PI2, 0, PI2);
+      x.moveTo(gx, gy);
+      x.lineTo(gx + (r() - 0.5) * 6, gy - 5 - r() * 10);
+      x.stroke();
+    }
+
+    // Outer fallen leaves.
+    for (let i = 0; i < 1700; i++) {
+      const a = r() * PI2;
+      const d = ARENA + r() * 1000;
+      const lx = Math.cos(a) * d;
+      const ly = Math.sin(a) * d;
+      x.fillStyle = LC[(r() * LC.length) | 0];
+      x.globalAlpha = 0.35 + r() * 0.5;
+      x.save();
+      x.translate(lx, ly);
+      x.rotate(r() * PI2);
+      x.beginPath();
+      x.ellipse(0, 0, 2.5 + r() * 3.5, 1.2 + r() * 2, 0, 0, PI2);
       x.fill();
+      x.restore();
     }
     x.globalAlpha = 1;
 
-    // Perimeter maple trees.
-    const arenaR = 560;
-    const cx = 1200, cy = 1130;
-    for (let i = 0; i < 11; i++) {
-      const a = (i / 11) * PI2 + (r() - 0.5) * 0.5;
-      const d = arenaR + 80 + r() * 150;
-      const tx = cx + Math.cos(a) * d;
-      const ty = cy + Math.sin(a) * d * 0.72;
-      if (a > Math.PI * 0.30 && a < Math.PI * 1.70) continue; // frame the torii
-      this.drawTree(x, tx, ty, 0.8 + r() * 0.5, r());
-    }
-
-    // Stone lanterns around the edge.
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * PI2 + (r() - 0.5) * 0.35;
-      const d = arenaR + 35 + r() * 70;
-      const lx = cx + Math.cos(a) * d;
-      const ly = cy + Math.sin(a) * d * 0.72 + 14;
-      this.drawLantern(x, lx, ly, 0.65 + r() * 0.55);
-    }
-
-    // Arena boundary ring.
-    x.strokeStyle = 'rgba(130, 98, 78, 0.5)';
-    x.lineWidth = 7;
+    // ---- Arena stone floor ----
+    x.save();
     x.beginPath();
-    x.arc(cx, cy, arenaR + 24, 0, PI2);
+    x.arc(0, 0, ARENA, 0, PI2);
+    x.clip();
+
+    x.fillStyle = '#2a2621';
+    x.fillRect(-ARENA, -ARENA, ARENA * 2, ARENA * 2);
+
+    // Flagstones (staggered grid).
+    for (let ty = -ARENA; ty < ARENA; ty += 54) {
+      const row = Math.round((ty + ARENA) / 54);
+      for (let tx = -ARENA + (row & 1 ? 27 : 0); tx < ARENA; tx += 54) {
+        const v = r() * 26 | 0;
+        x.fillStyle = `rgb(${54 + v},${49 + v},${44 + v})`;
+        x.fillRect(tx + 1.5, ty + 1.5, 51, 51);
+        // highlight top edge + shadow bottom edge
+        x.fillStyle = 'rgba(255,255,255,.045)';
+        x.fillRect(tx + 1.5, ty + 1.5, 51, 3);
+        x.fillStyle = 'rgba(0,0,0,.16)';
+        x.fillRect(tx + 1.5, ty + 48.5, 51, 4);
+      }
+    }
+
+    // Moss + damp patches.
+    for (let i = 0; i < 90; i++) {
+      const mx = (r() - 0.5) * 1040;
+      const my = (r() - 0.5) * 1040;
+      const rad = 18 + r() * 55;
+      const gr = x.createRadialGradient(mx, my, 2, mx, my, rad);
+      gr.addColorStop(0, `rgba(64,92,44,${0.28 + r() * 0.2})`);
+      gr.addColorStop(1, 'rgba(64,92,44,0)');
+      x.fillStyle = gr;
+      x.fillRect(mx - rad, my - rad, rad * 2, rad * 2);
+    }
+    // Cold stone darkening near the rim.
+    const rim = x.createRadialGradient(0, 0, ARENA * 0.55, 0, 0, ARENA);
+    rim.addColorStop(0, 'rgba(0,0,0,0)');
+    rim.addColorStop(1, 'rgba(0,0,0,0.42)');
+    x.fillStyle = rim;
+    x.fillRect(-ARENA, -ARENA, ARENA * 2, ARENA * 2);
+
+    // Cracks.
+    x.strokeStyle = 'rgba(10,8,6,.55)';
+    x.lineWidth = 1.3;
+    for (let i = 0; i < 52; i++) {
+      let cx = (r() - 0.5) * 1000;
+      let cy = (r() - 0.5) * 1000;
+      x.beginPath();
+      x.moveTo(cx, cy);
+      for (let k = 0; k < 5; k++) {
+        cx += (r() - 0.5) * 46;
+        cy += (r() - 0.5) * 46;
+        x.lineTo(cx, cy);
+      }
+      x.stroke();
+    }
+
+    // Inlaid rings / markings.
+    x.strokeStyle = 'rgba(150,40,30,.42)';
+    x.lineWidth = 6;
+    [110, 250, 400].forEach(R => {
+      x.beginPath();
+      x.arc(0, 0, R, 0, PI2);
+      x.stroke();
+    });
+    x.lineWidth = 3;
+    x.strokeStyle = 'rgba(150,40,30,.3)';
+    for (let i = 0; i < 8; i++) {
+      x.beginPath();
+      x.moveTo(Math.cos(i * Math.PI / 4) * 80, Math.sin(i * Math.PI / 4) * 80);
+      x.lineTo(Math.cos(i * Math.PI / 4) * 516, Math.sin(i * Math.PI / 4) * 516);
+      x.stroke();
+    }
+    x.strokeStyle = 'rgba(212,162,74,.32)';
+    x.lineWidth = 3;
+    [80, 322].forEach(R => {
+      x.beginPath();
+      x.arc(0, 0, R, 0, PI2);
+      x.stroke();
+    });
+    // Central seal diamond.
+    x.save();
+    x.translate(0, 0);
+    x.rotate(Math.PI / 4);
+    x.strokeStyle = 'rgba(168,35,27,.45)';
+    x.lineWidth = 3;
+    x.strokeRect(-34, -34, 68, 68);
+    x.strokeStyle = 'rgba(212,162,74,.35)';
+    x.lineWidth = 1.5;
+    x.strokeRect(-46, -46, 92, 92);
+    x.restore();
+
+    // Old stains.
+    x.fillStyle = 'rgba(60,10,8,.22)';
+    for (let i = 0; i < 30; i++) {
+      x.beginPath();
+      x.ellipse((r() - 0.5) * 760, (r() - 0.5) * 760, 6 + r() * 26, 4 + r() * 15, r() * 3, 0, PI2);
+      x.fill();
+    }
+
+    // Fallen maple leaves on the flagstones (denser near the rim).
+    for (let i = 0; i < 1350; i++) {
+      const a = r() * PI2;
+      let d = Math.sqrt(r()) * ARENA;
+      if (r() < 0.6) d = 250 + r() * (ARENA - 250);
+      const lx = Math.cos(a) * d;
+      const ly = Math.sin(a) * d;
+      x.fillStyle = LC[(r() * LC.length) | 0];
+      x.globalAlpha = 0.7 + r() * 0.25;
+      x.save();
+      x.translate(lx, ly);
+      x.rotate(r() * PI2);
+      x.beginPath();
+      x.ellipse(0, 0, 2.8 + r() * 3.4, 1.3 + r() * 1.8, 0, 0, PI2);
+      x.fill();
+      x.restore();
+    }
+    x.globalAlpha = 1;
+    x.restore();
+
+    // ---- Stone boundary ring ----
+    x.strokeStyle = '#5d544a';
+    x.lineWidth = 14;
+    x.beginPath();
+    x.arc(0, 0, 547, 0, PI2);
     x.stroke();
-    x.strokeStyle = 'rgba(35, 27, 22, 0.75)';
+    x.strokeStyle = '#3a332c';
     x.lineWidth = 3;
     x.beginPath();
-    x.arc(cx, cy, arenaR - 12, 0, PI2);
+    x.arc(0, 0, 540, 0, PI2);
     x.stroke();
+    x.strokeStyle = '#0c0a08';
+    x.lineWidth = 3.5;
+    x.beginPath();
+    x.arc(0, 0, 555, 0, PI2);
+    x.stroke();
+    // Stone tick marks around the ring.
+    x.strokeStyle = 'rgba(20,16,13,.7)';
+    x.lineWidth = 2;
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * PI2;
+      x.beginPath();
+      x.moveTo(Math.cos(a) * 541, Math.sin(a) * 541);
+      x.lineTo(Math.cos(a) * 554, Math.sin(a) * 554);
+      x.stroke();
+    }
+    // Highlight arc on the upper-left rim.
+    x.strokeStyle = 'rgba(190,165,130,.25)';
+    x.lineWidth = 3;
+    x.beginPath();
+    x.arc(0, 0, 549, Math.PI * 0.95, Math.PI * 1.75);
+    x.stroke();
+
+    // Stone steps leading to the torii at the top of the arena.
+    for (let sy = -678; sy < -ARENA + 2; sy += 36) {
+      x.fillStyle = `rgb(${78 + r() * 20 | 0},${72 + r() * 16 | 0},64)`;
+      x.fillRect(-40, sy, 80, 33);
+      x.fillStyle = 'rgba(255,255,255,.06)';
+      x.fillRect(-40, sy, 80, 3);
+      x.fillStyle = 'rgba(0,0,0,.25)';
+      x.fillRect(-40, sy + 29, 80, 4);
+    }
+
+    // A few extra leaves blown onto the rim.
+    for (let i = 0; i < 380; i++) {
+      const a = r() * PI2;
+      const d = ARENA + 2 + r() * 110;
+      x.fillStyle = LC[(r() * LC.length) | 0];
+      x.save();
+      x.translate(Math.cos(a) * d, Math.sin(a) * d);
+      x.rotate(r() * PI2);
+      x.beginPath();
+      x.ellipse(0, 0, 3, 1.5, 0, 0, PI2);
+      x.fill();
+      x.restore();
+    }
+
+    // Soft vignette on the outer painted area.
+    const vg = x.createRadialGradient(0, 0, 600, 0, 0, GHW);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.6)');
+    x.fillStyle = vg;
+    x.fillRect(-GHW, -GHH, GHW * 2, GHH * 2);
 
     this.world = c;
   }
 
-  drawTree(ctx, tx, ty, scale, r){
-    ctx.save();
-    ctx.translate(tx, ty);
-    ctx.rotate((r - 0.5) * 0.3);
+  /* ------------------------------------------------------------------ */
+  /* Baked maple tree sprites                                            */
+  /* ------------------------------------------------------------------ */
+  makeTrees(){
+    this.trees = [1, 2, 3].map(seed => this.makeTree(seed));
+  }
+
+  makeTree(seed){
+    const c = document.createElement('canvas');
+    c.width = 280; c.height = 330;
+    const x = c.getContext('2d');
+    const r = this.srng(seed * 13 + 5);
+    const PL = ['#7d1a14', '#b5321f', '#d9632a', '#e39a35', '#8f2318'];
+
     // trunk
-    ctx.fillStyle = '#261c14';
-    ctx.beginPath();
-    ctx.moveTo(-10 * scale, 0);
-    ctx.lineTo(-4 * scale, -135 * scale);
-    ctx.lineTo(4 * scale, -135 * scale);
-    ctx.lineTo(10 * scale, 0);
-    ctx.fill();
-    // foliage clusters
-    const cols = ['#7d1a14', '#b5321f', '#d9632a', '#a82a20'];
-    for (let i = 0; i < 18; i++) {
-      const ax = (r() - 0.5) * 60 * scale;
-      const ay = -75 * scale + (r() - 0.5) * 45 * scale;
-      const rad = 16 * scale + r() * 26 * scale;
-      const gr = ctx.createRadialGradient(ax - rad * 0.3, ay - rad * 0.3, 2, ax, ay, rad);
-      gr.addColorStop(0, cols[(r() * 4) | 0]);
-      gr.addColorStop(1, cols[0]);
-      ctx.fillStyle = gr;
-      ctx.beginPath();
-      ctx.arc(ax, ay, rad, 0, PI2);
-      ctx.fill();
+    x.fillStyle = '#2a1c14';
+    x.beginPath();
+    x.moveTo(118, 326);
+    x.lineTo(128, 168);
+    x.lineTo(148, 166);
+    x.lineTo(160, 326);
+    x.fill();
+    x.strokeStyle = '#2a1c14';
+    x.lineCap = 'round';
+    x.lineWidth = 9;
+    x.beginPath();
+    x.moveTo(136, 226);
+    x.quadraticCurveTo(104, 190, 78, 150);
+    x.moveTo(142, 208);
+    x.quadraticCurveTo(182, 172, 204, 138);
+    x.moveTo(140, 184);
+    x.quadraticCurveTo(150, 140, 148, 112);
+    x.stroke();
+    // darker bark lines
+    x.strokeStyle = 'rgba(0,0,0,.28)';
+    x.lineWidth = 2;
+    x.beginPath();
+    x.moveTo(132, 302); x.lineTo(134, 220);
+    x.moveTo(150, 300); x.lineTo(151, 232);
+    x.stroke();
+
+    // canopy cluster
+    for (let i = 0; i < 64; i++) {
+      const a = r() * PI2;
+      const d = Math.sqrt(r()) * 96;
+      const cx = 142 + Math.cos(a) * d;
+      const cy = 112 + Math.sin(a) * d * 0.7;
+      const rr = 22 + r() * 26;
+      const gr = x.createRadialGradient(cx - rr * 0.3, cy - rr * 0.35, 2, cx, cy, rr);
+      gr.addColorStop(0, PL[(r() * PL.length) | 0]);
+      gr.addColorStop(1, PL[0]);
+      x.fillStyle = gr;
+      x.globalAlpha = 0.92;
+      x.beginPath();
+      x.arc(cx, cy, rr, 0, PI2);
+      x.fill();
     }
-    ctx.restore();
+    x.globalAlpha = 1;
+    // a few leaf silhouettes fringing the canopy
+    for (let i = 0; i < 70; i++) {
+      const a = r() * PI2;
+      const d = 96 + r() * 26;
+      x.fillStyle = PL[(r() * PL.length) | 0];
+      x.save();
+      x.translate(142 + Math.cos(a) * d, 112 + Math.sin(a) * d * 0.72);
+      x.rotate(r() * PI2);
+      x.beginPath();
+      x.ellipse(0, 0, 5 + r() * 4, 2.5 + r() * 2, 0, 0, PI2);
+      x.fill();
+      x.restore();
+    }
+    return c;
   }
 
-  drawLantern(ctx, lx, ly, scale){
-    ctx.save();
-    ctx.translate(lx, ly);
-    ctx.scale(scale, scale);
-    ctx.fillStyle = '#4a3e35';
-    ctx.fillRect(-6, 0, 12, 62);
-    ctx.fillStyle = '#6b5b4e';
-    ctx.beginPath();
-    ctx.moveTo(-19, 62);
-    ctx.lineTo(-14, 32);
-    ctx.lineTo(0, 20);
-    ctx.lineTo(14, 32);
-    ctx.lineTo(19, 62);
-    ctx.fill();
-    ctx.fillStyle = '#3a2e26';
-    ctx.beginPath();
-    ctx.moveTo(-24, 32);
-    ctx.lineTo(0, 10);
-    ctx.lineTo(24, 32);
-    ctx.fill();
-    const gr = ctx.createRadialGradient(0, 40, 2, 0, 40, 24);
-    gr.addColorStop(0, 'rgba(240, 180, 100, 0.55)');
-    gr.addColorStop(1, 'rgba(240, 180, 100, 0)');
-    ctx.fillStyle = gr;
-    ctx.beginPath();
-    ctx.arc(0, 44, 24, 0, PI2);
-    ctx.fill();
-    ctx.restore();
-  }
+  /* ------------------------------------------------------------------ */
+  /* Scene props (world space)                                           */
+  /* ------------------------------------------------------------------ */
+  makeProps(){
+    const r = this.srng(11);
+    const props = [];
+    const lights = [];
 
-  drawTorii(ctx, cx, cy, scale){
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(scale, scale);
-    ctx.fillStyle = '#8b1a14';
-    ctx.fillRect(-54, 0, 16, 152);
-    ctx.fillRect(38, 0, 16, 152);
-    ctx.fillRect(-66, -14, 104, 12);
-    ctx.fillRect(-60, -26, 92, 10);
-    ctx.fillStyle = '#5a100e';
-    ctx.fillRect(-54, -14, 16, 12);
-    ctx.restore();
+    // Trees frame the back of the arena (upper half of the screen).
+    for (let i = 0; i < 19; i++) {
+      const a = Math.PI * (1.02 + 0.96 * i / 18) + (r() - 0.5) * 0.12;
+      const d = 700 + r() * 120;
+      props.push({
+        t: 'tree',
+        x: Math.cos(a) * d,
+        y: Math.sin(a) * d + 40,
+        s: 1.45 + r() * 0.5,
+        v: i % 3
+      });
+    }
+    // Side trees
+    props.push({ t: 'tree', x: 770, y: 90, s: 1.75, v: 0 });
+    props.push({ t: 'tree', x: -770, y: 70, s: 1.85, v: 1 });
+    props.push({ t: 'tree', x: 610, y: 430, s: 1.3, v: 2 });
+    props.push({ t: 'tree', x: -620, y: 450, s: 1.35, v: 0 });
+
+    // Torii gate at the top of the arena.
+    props.push({ t: 'o', x: 0, y: -645 });
+
+    // Stone lanterns around the rim.
+    const nLan = 8;
+    for (let i = 0; i < nLan; i++) {
+      const a = (i / nLan) * PI2 + Math.PI / 8;
+      const x = Math.cos(a) * 512;
+      const y = Math.sin(a) * 512;
+      props.push({ t: 'l', x, y, ph: i * 1.7 });
+      lights.push({ x, y: y - 58, r: 170, ph: i * 1.7 });
+    }
+
+    // Waving war banners behind the arena.
+    for (let i = 0; i < 8; i++) {
+      if (i === 3) continue; // leave the torii axis clear
+      const a = Math.PI * (1.06 + i * 0.125);
+      props.push({
+        t: 'b',
+        x: Math.cos(a) * 610,
+        y: Math.sin(a) * 610 + 40,
+        s: 1.55,
+        ph: i * 0.9
+      });
+    }
+
+    this.props = props;
+    this.lights = lights;
   }
 }
