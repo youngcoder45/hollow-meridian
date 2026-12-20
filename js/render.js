@@ -1,15 +1,27 @@
 /**
  * Hollow Meridian — renderer.
  * Draws the painted autumn arena, depth-sorted props (trees, stone lanterns,
- * war banners, torii), ground hit-zone decals matching combat.js, animated
- * WebP sprite sheets from assets/sprites/ (with tinted enemy archetypes and
- * procedural fallbacks), slash/shockwave VFX, particles, damage numbers,
- * atmospheric mist & leaves, wave banner, minimap, tips, and end stats.
+ * war banners, torii), non-hue-only ground hit-zone decals matching combat.js,
+ * player-foot impact timing ring, off-screen threat chevrons, animated WebP
+ * sprite sheets (with tinted archetypes & death fades), tapered sword trails,
+ * particles, damage numbers, atmospheric mist & leaves, wave banner, and minimap.
  */
-import { PI2, ATK, COL, PAL, TYPES } from './entities.js';
-import { HIT, isPerilous } from './combat.js';
+import { PI2, COL, PAL, TYPES } from './entities.js';
+import { HIT, isPerilous, attackCue, enemyHitbox, hitTest } from './combat.js';
 import { SPRITE_SHEETS } from './sprite-manifest.js';
 import { SET } from './settings.js';
+
+function drawPolygon(g, sides, r, rot = 0){
+  g.beginPath();
+  for (let i = 0; i < sides; i++) {
+    const a = rot + (i / sides) * PI2;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) g.moveTo(x, y);
+    else g.lineTo(x, y);
+  }
+  g.closePath();
+}
 
 export class Renderer {
   constructor(canvas, assets){
@@ -31,7 +43,6 @@ export class Renderer {
     this.g.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  /* world coordinate -> screen coordinate */
   toScreen(x, y, cam){
     return [
       this.w / 2 + (x - cam.x) * cam.z,
@@ -39,9 +50,6 @@ export class Renderer {
     ];
   }
 
-  /* ------------------------------------------------------------------ */
-  /* World background canvas                                             */
-  /* ------------------------------------------------------------------ */
   drawWorld(){
     if (!this.assets.world) return;
     this.g.drawImage(
@@ -52,16 +60,17 @@ export class Renderer {
   }
 
   /* ------------------------------------------------------------------ */
-  /* Ground telegraph decals (world-space, matching HIT geometry)        */
+  /* Ground telegraph decals (shape + symbol + color, matching HIT)      */
   /* ------------------------------------------------------------------ */
   drawDecal(e){
     const g = this.g;
     const p = Math.max(0, Math.min(1, e.tm / (e.du || 1)));
     const c = COL[e.at] || COL.std;
+    const nearImpact = (e.du - e.tm) <= 12;
     g.save();
     g.translate(e.x, e.y);
     g.rotate(e.lk);
-    g.lineWidth = e.at === 'std' ? 2.6 : 3.4;
+    g.lineWidth = e.at === 'std' ? 2.5 : (nearImpact ? 4.2 : 3.4);
     g.strokeStyle = `rgba(${c}, ${0.72 + 0.28 * p})`;
     g.fillStyle = `rgba(${c}, ${0.10 + 0.34 * p})`;
 
@@ -70,28 +79,143 @@ export class Renderer {
       const hw = HIT.thr.width;
       g.strokeRect(0, -hw, len, hw * 2);
       g.fillRect(0, -hw, len * p, hw * 2);
+      // Forward arrowhead corridor chevron
       g.beginPath();
-      g.moveTo(len - 18, -hw); g.lineTo(len + 22, 0); g.lineTo(len - 18, hw);
+      g.moveTo(len - 20, -hw);
+      g.lineTo(len + 24, 0);
+      g.lineTo(len - 20, hw);
+      g.closePath();
       g.stroke();
+      if (p > 0.65) {
+        g.fillStyle = `rgba(${c}, ${0.22 + 0.35 * p})`;
+        g.fill();
+      }
+      // Mid-corridor chevrons for non-color readability
+      g.lineWidth = 2;
+      [0.32, 0.62].forEach(frac => {
+        const cx = len * frac;
+        g.beginPath();
+        g.moveTo(cx - 8, -hw * 0.45);
+        g.lineTo(cx + 8, 0);
+        g.lineTo(cx - 8, hw * 0.45);
+        g.stroke();
+      });
     } else if (e.at === 'swp') {
       const r = HIT.swp.r;
       const half = HIT.swp.half;
       g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r, -half, half); g.closePath(); g.stroke();
       g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r * p, -half, half); g.closePath(); g.fill();
+      // Dashed inner band reinforcing "hop over low sweep"
+      g.save();
+      g.setLineDash([10, 8]);
+      g.lineWidth = 2.2;
+      g.beginPath(); g.arc(0, 0, r * 0.72, -half, half); g.stroke();
+      g.beginPath(); g.arc(0, 0, r * 0.45, -half, half); g.stroke();
+      g.restore();
     } else if (e.at === 'grab') {
       const r = HIT.grab.r;
       g.beginPath(); g.arc(0, 0, r, 0, PI2); g.stroke();
       g.beginPath(); g.arc(0, 0, r * p, 0, PI2); g.fill();
-      g.beginPath(); g.arc(0, 0, 28, 0, PI2); g.stroke();
+      // Hexagon inset + center X to clearly differentiate un-blockable grabs
+      g.lineWidth = 2.6;
+      drawPolygon(g, 6, r * 0.62, Math.PI / 6);
+      g.stroke();
+      drawPolygon(g, 6, 22, Math.PI / 6);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(-10, -10); g.lineTo(10, 10);
+      g.moveTo(10, -10); g.lineTo(-10, 10);
+      g.stroke();
     } else {
+      // Standard deflectable strike: crisp white outline, minimal fill
       const r = HIT.std.r;
       const half = HIT.std.half;
+      g.fillStyle = `rgba(${c}, ${0.04 + 0.14 * p})`;
       g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r, -half, half); g.closePath(); g.stroke();
       g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r * p, -half, half); g.closePath(); g.fill();
+      g.lineWidth = 1.8;
+      g.beginPath(); g.arc(0, 0, r * (0.88 + (nearImpact ? 0.06 : 0)), -half, half); g.stroke();
     }
     g.restore();
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Player-foot timing cue when an attack is about to connect           */
+  /* ------------------------------------------------------------------ */
+  drawTimingCue(world, cam){
+    const P = world.player;
+    if (P.hp <= 0) return;
+    let best = null;
+    let minRem = 999;
+    world.enemies.forEach(e => {
+      if (e.dead || e.st !== 't') return;
+      const rem = e.du - e.tm;
+      if (rem > 14 || rem < 0) return;
+      if (hitTest(P.x, P.y, enemyHitbox(e)) && rem < minRem) {
+        minRem = rem;
+        best = e;
+      }
+    });
+    if (!best) return;
+    const g = this.g;
+    const s = this.toScreen(P.x, P.y, cam);
+    const p = 1 - minRem / 14;
+    const c = COL[best.at] || COL.std;
+    const ringR = (54 - p * 26) * cam.z;
+    g.save();
+    g.translate(s[0], s[1]);
+    g.strokeStyle = `rgba(${c}, ${0.55 + 0.45 * p})`;
+    g.lineWidth = (minRem <= 5 ? 3.5 : 2.2) * cam.z;
+    g.beginPath();
+    g.ellipse(0, 0, ringR, ringR * cam.ky, 0, 0, PI2);
+    g.stroke();
+    g.restore();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Off-screen enemy edge chevrons                                      */
+  /* ------------------------------------------------------------------ */
+  drawOffscreenIndicators(world, cam){
+    const g = this.g;
+    const pad = 28;
+    world.enemies.forEach(e => {
+      if (e.dead) return;
+      const s = this.toScreen(e.x, e.y, cam);
+      if (s[0] >= 12 && s[0] <= this.w - 12 && s[1] >= 12 && s[1] <= this.h - 12) return;
+      const dx = s[0] - this.w / 2;
+      const dy = s[1] - this.h / 2;
+      const ang = Math.atan2(dy, dx);
+      const scale = Math.min(
+        (this.w / 2 - pad) / Math.max(1, Math.abs(dx)),
+        (this.h / 2 - pad) / Math.max(1, Math.abs(dy))
+      );
+      const ix = this.w / 2 + dx * scale;
+      const iy = this.h / 2 + dy * scale;
+      const telegraphing = e.st === 't';
+      const col = telegraphing
+        ? `rgb(${COL[e.at] || COL.thr})`
+        : (e.k === 'boss' ? '#e2a63c' : '#d8cfbf');
+      g.save();
+      g.translate(ix, iy);
+      g.rotate(ang);
+      g.fillStyle = col;
+      g.strokeStyle = 'rgba(0,0,0,0.75)';
+      g.lineWidth = 1.6;
+      g.beginPath();
+      g.moveTo(11, 0);
+      g.lineTo(-7, -7);
+      g.lineTo(-3, 0);
+      g.lineTo(-7, 7);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      g.restore();
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Boss lantern fire hazards (fixed warning vs active state!)          */
+  /* ------------------------------------------------------------------ */
   drawHazards(world){
     if (!world.hazards || !world.hazards.length) return;
     const g = this.g;
@@ -99,22 +223,27 @@ export class Renderer {
     world.hazards.forEach(h => {
       g.save();
       g.translate(h.x, h.y);
-      if (h.warn > 0) {
-        const p = 1 - h.warn / (h.warnMax || 42);
+      const warning = h.t < h.warn;
+      if (warning) {
+        const p = Math.max(0.05, Math.min(1, h.t / (h.warnMax || h.warn || 42)));
         g.strokeStyle = `rgba(255, 130, 52, ${0.45 + 0.5 * p})`;
-        g.lineWidth = 2.5;
+        g.lineWidth = 2.6;
+        g.setLineDash([8, 6]);
         g.beginPath(); g.arc(0, 0, h.r, 0, PI2); g.stroke();
-        g.fillStyle = `rgba(255, 100, 30, ${0.08 + 0.16 * p})`;
-        g.beginPath(); g.arc(0, 0, h.r * Math.max(0.05, p), 0, PI2); g.fill();
+        g.setLineDash([]);
+        g.fillStyle = `rgba(255, 100, 30, ${0.08 + 0.22 * p})`;
+        g.beginPath(); g.arc(0, 0, h.r * p, 0, PI2); g.fill();
       } else {
-        const pulse = 0.78 + 0.22 * Math.sin(now + h.x * 0.1);
+        const remain = Math.max(0, (h.warn + h.life) - h.t);
+        const fade = remain < 30 ? remain / 30 : 1;
+        const pulse = SET.reducedMotion ? 0.9 : (0.78 + 0.22 * Math.sin(now + h.x * 0.1));
         const gr = g.createRadialGradient(0, 0, 4, 0, 0, h.r);
-        gr.addColorStop(0, `rgba(255, 210, 100, ${0.55 * pulse})`);
-        gr.addColorStop(0.55, `rgba(235, 92, 32, ${0.42 * pulse})`);
+        gr.addColorStop(0, `rgba(255, 214, 108, ${0.62 * pulse * fade})`);
+        gr.addColorStop(0.55, `rgba(235, 92, 32, ${0.46 * pulse * fade})`);
         gr.addColorStop(1, 'rgba(180, 35, 15, 0)');
         g.fillStyle = gr;
         g.beginPath(); g.arc(0, 0, h.r, 0, PI2); g.fill();
-        g.strokeStyle = `rgba(255, 145, 58, ${0.55 * pulse})`;
+        g.strokeStyle = `rgba(255, 145, 58, ${0.55 * pulse * fade})`;
         g.lineWidth = 2;
         g.beginPath(); g.arc(0, 0, h.r, 0, PI2); g.stroke();
       }
@@ -123,7 +252,7 @@ export class Renderer {
   }
 
   /* ------------------------------------------------------------------ */
-  /* Depth-sorted props (screen-space anchored at prop world x, y)       */
+  /* Depth-sorted props                                                  */
   /* ------------------------------------------------------------------ */
   drawProp(prop, cam, t){
     const g = this.g;
@@ -139,40 +268,33 @@ export class Renderer {
       const h = img.height * sc;
       g.drawImage(img, s[0] - w * 0.5, s[1] - h * 0.96, w, h);
     } else if (prop.t === 'o') {
-      // Torii gate
       const sc = z * 1.15;
       g.save();
       g.translate(s[0], s[1]);
       g.scale(sc, sc);
       g.fillStyle = 'rgba(0,0,0,0.45)';
       g.beginPath(); g.ellipse(0, 8, 128, 22, 0, 0, PI2); g.fill();
-      // Pillars
       g.fillStyle = '#7e1a14';
       g.fillRect(-76, -186, 20, 190);
       g.fillRect(56, -186, 20, 190);
-      // Stone bases
       g.fillStyle = '#2d2824';
       g.fillRect(-80, -14, 28, 18);
       g.fillRect(52, -14, 28, 18);
-      // Lower beam (nuki)
       g.fillStyle = '#8b1e16';
       g.fillRect(-102, -146, 204, 15);
-      // Center tablet
       g.fillStyle = '#1b1410';
       g.fillRect(-14, -180, 28, 38);
       g.strokeStyle = '#d4a24a';
       g.lineWidth = 2;
       g.strokeRect(-14, -180, 28, 38);
-      // Top beam (kasagi)
       g.fillStyle = '#992118';
       g.fillRect(-122, -196, 244, 18);
       g.fillStyle = '#1b1410';
       g.fillRect(-126, -206, 252, 11);
       g.restore();
     } else if (prop.t === 'l') {
-      // Stone lantern
       const sc = z;
-      const flick = 0.85 + 0.15 * Math.sin(t * 0.08 + prop.ph);
+      const flick = SET.reducedMotion ? 0.95 : (0.85 + 0.15 * Math.sin(t * 0.08 + prop.ph));
       g.save();
       g.translate(s[0], s[1]);
       g.scale(sc, sc);
@@ -183,17 +305,14 @@ export class Renderer {
       g.fillStyle = '#3b342d';
       g.fillRect(-15, -6, 30, 8);
       g.fillRect(-15, -48, 30, 7);
-      // Firebox
       g.fillStyle = '#26201a';
       g.fillRect(-11, -66, 22, 18);
       g.fillStyle = `rgba(255, 198, 102, ${0.9 * flick})`;
       g.fillRect(-6, -63, 12, 12);
-      // Roof
       g.fillStyle = '#4a4239';
       g.beginPath();
       g.moveTo(-22, -66); g.lineTo(0, -84); g.lineTo(22, -66);
       g.closePath(); g.fill();
-      // Warm glow
       const gr = g.createRadialGradient(0, -57, 2, 0, -57, 74 * flick);
       gr.addColorStop(0, `rgba(255, 185, 92, ${0.34 * flick})`);
       gr.addColorStop(1, 'rgba(255, 150, 60, 0)');
@@ -201,9 +320,8 @@ export class Renderer {
       g.beginPath(); g.arc(0, -57, 74 * flick, 0, PI2); g.fill();
       g.restore();
     } else if (prop.t === 'b') {
-      // Waving war banner
       const sc = prop.s * z;
-      const sway = Math.sin(t * 0.04 + prop.ph) * 6;
+      const sway = SET.reducedMotion ? 0 : Math.sin(t * 0.04 + prop.ph) * 6;
       g.save();
       g.translate(s[0], s[1]);
       g.scale(sc, sc);
@@ -243,7 +361,6 @@ export class Renderer {
       return { img, meta, frame, height: 108, footPad: 8 };
     }
 
-    // Revenant uses its dedicated pixel-art sheet
     if (ent.k === 'revenant') {
       const meta = SPRITE_SHEETS.revenant_attack;
       const img = this.assets.getSheet('revenant_attack', 'ghost');
@@ -278,7 +395,7 @@ export class Renderer {
   }
 
   /* ------------------------------------------------------------------ */
-  /* Draw character (sprite sheet + effects + fallback)                  */
+  /* Draw character (sprite sheet + death fade + effects + fallback)     */
   /* ------------------------------------------------------------------ */
   drawEntity(ent, cam, isPlayer){
     const g = this.g;
@@ -288,9 +405,13 @@ export class Renderer {
     const fd = Math.cos(ent.fa) >= 0 ? 1 : -1;
     const lift = (ent.lift || 0) * z;
 
-    // Ground contact shadow (shrinks when airborne)
+    // Ground contact shadow
+    const deathFade = (!isPlayer && ent.dead && ent.deathT > 0)
+      ? Math.max(0, Math.min(1, ent.deathT / (ent.k === 'boss' ? 46 : 26)))
+      : 1;
     const shScale = Math.max(0.55, 1 - (ent.lift || 0) / 80);
     g.save();
+    g.globalAlpha = deathFade;
     g.translate(s[0], s[1]);
     g.fillStyle = 'rgba(0,0,0,0.48)';
     g.beginPath();
@@ -316,13 +437,13 @@ export class Renderer {
 
     // Hero shockwave ring
     if (isPlayer && ent.shockFx > 0) {
-      const p = 1 - ent.shockFx / 22;
+      const p = 1 - ent.shockFx / 26;
       g.save();
       g.translate(s[0], s[1]);
       g.strokeStyle = `rgba(255, 206, 98, ${1 - p})`;
-      g.lineWidth = (6 - p * 4) * z;
+      g.lineWidth = (7 - p * 4.5) * z;
       g.beginPath();
-      g.ellipse(0, 0, (40 + p * 170) * z, (40 + p * 170) * z * cam.ky, 0, 0, PI2);
+      g.ellipse(0, 0, (36 + p * 180) * z, (36 + p * 180) * z * cam.ky, 0, 0, PI2);
       g.stroke();
       g.restore();
     }
@@ -341,14 +462,14 @@ export class Renderer {
     }
 
     // Boss lantern aura
-    if (!isPlayer && ent.k === 'boss') {
-      const flick = 0.72 + 0.28 * Math.sin(this.time * 0.14);
-      const r = (ent.phase === 2 ? 68 : 50) * z;
+    if (!isPlayer && ent.k === 'boss' && !ent.dead) {
+      const flick = SET.reducedMotion ? 0.9 : (0.72 + 0.28 * Math.sin(this.time * 0.14));
+      const r = (ent.phase === 2 ? 72 : 52) * z;
       const col = ent.phase === 2 ? '255, 92, 42' : '240, 185, 85';
       g.save();
       g.translate(s[0], s[1] - 46 * u * z);
       const gr = g.createRadialGradient(0, 0, 4, 0, 0, r);
-      gr.addColorStop(0, `rgba(${col}, ${0.30 * flick})`);
+      gr.addColorStop(0, `rgba(${col}, ${0.32 * flick})`);
       gr.addColorStop(1, `rgba(${col}, 0)`);
       g.fillStyle = gr;
       g.beginPath(); g.arc(0, 0, r, 0, PI2); g.fill();
@@ -356,11 +477,11 @@ export class Renderer {
     }
 
     // Telegraph outline ring around attacking enemy
-    if (!isPlayer && ent.st === 't') {
+    if (!isPlayer && !ent.dead && ent.st === 't') {
       const c = COL[ent.at] || COL.std;
       g.save();
       g.translate(s[0], s[1]);
-      g.strokeStyle = `rgba(${c}, 0.72)`;
+      g.strokeStyle = `rgba(${c}, 0.78)`;
       g.lineWidth = (isPerilous(ent.at) ? 3.2 : 2) * z;
       g.beginPath();
       g.ellipse(0, 0, 28 * u * z, 15 * u * z, 0, 0, PI2);
@@ -369,14 +490,14 @@ export class Renderer {
     }
 
     // Stagger aura
-    if (ent.st === 's' || (isPlayer && ent.stun > 0)) {
+    if (!ent.dead && (ent.st === 's' || (isPlayer && ent.stun > 0))) {
       g.save();
       g.translate(s[0], s[1]);
       const col = isPlayer ? '255, 98, 82' : '232, 178, 72';
-      g.strokeStyle = `rgba(${col}, 0.85)`;
-      g.lineWidth = 2.6 * z;
+      g.strokeStyle = `rgba(${col}, 0.9)`;
+      g.lineWidth = 2.8 * z;
       g.beginPath();
-      g.ellipse(0, 0, 30 * u * z, 16 * u * z, 0, 0, PI2);
+      g.ellipse(0, 0, 31 * u * z, 16 * u * z, 0, 0, PI2);
       g.stroke();
       g.restore();
     }
@@ -388,15 +509,16 @@ export class Renderer {
       const { img, meta, frame, footPad } = pick;
       const drawW = drawH * (meta.fw / meta.fh);
       g.save();
-      g.translate(s[0], s[1] - lift);
-      if (ent.flash > 0) g.globalAlpha = 0.78;
-      if (isPlayer && ent.dd > 0) g.globalAlpha = 0.72;
-      if (isPlayer && ent.at > 0) {
-        // Subtle forward lunge lean during strikes
+      g.translate(s[0], s[1] - lift + (1 - deathFade) * 18 * z);
+      g.globalAlpha = deathFade;
+      if (ent.flash > 0 && !SET.reducedFlash) g.globalAlpha *= 0.82;
+      if (isPlayer && ent.dd > 0) g.globalAlpha *= 0.72;
+      if (!isPlayer && ent.dead && ent.deathT > 0) {
+        g.rotate(fd * (1 - deathFade) * 0.45);
+      } else if (isPlayer && ent.at > 0 && !SET.reducedMotion) {
         g.rotate(fd * 0.08 * Math.sin((1 - ent.at / (ent.atMax || 16)) * Math.PI));
-      }
-      if (!isPlayer && ent.st === 's') {
-        g.translate(Math.sin(this.time * 0.8) * 1.5, 0);
+      } else if (!isPlayer && ent.st === 's' && !SET.reducedMotion) {
+        g.translate(Math.sin(this.time * 0.8) * 1.6, 0);
       }
       g.scale(fd, 1);
       g.imageSmoothingEnabled = false;
@@ -407,19 +529,22 @@ export class Renderer {
       );
       g.restore();
     } else {
+      g.save();
+      g.globalAlpha = deathFade;
       this.drawFallbackEntity(ent, cam, isPlayer, g, fd, u * z, s, lift);
+      g.restore();
     }
 
     // Hit flash glint overlay
-    if (ent.flash > 0) {
+    if (ent.flash > 0 && !SET.reducedFlash) {
       g.save();
       g.translate(s[0], s[1] - lift - drawH * 0.45);
-      g.fillStyle = `rgba(255, 255, 255, ${Math.min(0.45, ent.flash * 0.07)})`;
+      g.fillStyle = `rgba(255, 255, 255, ${Math.min(0.42, ent.flash * 0.065)})`;
       g.beginPath(); g.arc(0, 0, 26 * u * z, 0, PI2); g.fill();
       g.restore();
     }
 
-    // Player sword slash arc / deflect glint
+    // Tapered player sword slash trail
     if (isPlayer && ent.at > 0) {
       const max = ent.atMax || 16;
       const p = 1 - ent.at / max;
@@ -428,31 +553,41 @@ export class Renderer {
       g.save();
       g.translate(s[0], s[1] - lift - 36 * z);
       g.scale(1, cam.ky * 0.9);
-      g.strokeStyle = ent.shock
-        ? `rgba(255, 206, 98, ${0.95 * (1 - p * 0.45)})`
-        : `rgba(232, 240, 255, ${0.88 * (1 - p * 0.55)})`;
-      g.lineWidth = (ent.shock ? 18 : 10) * z * (1 - p * 0.45);
       g.lineCap = 'round';
+      // Outer soft glow trail
+      g.strokeStyle = ent.shock
+        ? `rgba(255, 190, 74, ${0.72 * (1 - p * 0.45)})`
+        : `rgba(186, 214, 255, ${0.55 * (1 - p * 0.55)})`;
+      g.lineWidth = (ent.shock ? 22 : 13) * z * (1 - p * 0.4);
       g.beginPath();
-      g.arc(0, 0, HIT.player.r * 0.86 * z, Math.max(sweepStart, sweepCur - 1.35), sweepCur);
+      g.arc(0, 0, HIT.player.r * 0.86 * z, Math.max(sweepStart, sweepCur - 1.45), sweepCur);
+      g.stroke();
+      // Crisp bright steel edge
+      g.strokeStyle = ent.shock
+        ? `rgba(255, 244, 200, ${0.95 * (1 - p * 0.45)})`
+        : `rgba(248, 252, 255, ${0.94 * (1 - p * 0.5)})`;
+      g.lineWidth = (ent.shock ? 7 : 4.2) * z * (1 - p * 0.4);
+      g.beginPath();
+      g.arc(0, 0, HIT.player.r * 0.88 * z, Math.max(sweepStart, sweepCur - 0.9), sweepCur);
       g.stroke();
       g.restore();
     }
 
+    // Deflect / Guard arc glint
     if (isPlayer && (ent.def > 0 || ent.gd)) {
       g.save();
       const gx = s[0] + Math.cos(ent.fa) * 26 * z;
       const gy = s[1] - lift - 38 * z + Math.sin(ent.fa) * 14 * z;
       g.strokeStyle = ent.def > 7 ? 'rgba(255, 242, 176, 0.95)' : 'rgba(210, 225, 255, 0.72)';
-      g.lineWidth = (ent.def > 0 ? 4 : 2.5) * z;
+      g.lineWidth = (ent.def > 0 ? 4.2 : 2.5) * z;
       g.beginPath();
       g.arc(gx, gy, (ent.def > 0 ? 15 : 10) * z, ent.fa - 1.0, ent.fa + 1.0);
       g.stroke();
       g.restore();
     }
 
-    // Enemy health bar directly beneath feet
-    if (!isPlayer && ent.k !== 'boss') {
+    // Enemy health bar beneath feet
+    if (!isPlayer && !ent.dead && ent.k !== 'boss') {
       const maxHp = ent.mhp || 100;
       const bw = 46 * Math.max(0.85, Math.min(1.2, z));
       const bh = 5;
@@ -467,10 +602,9 @@ export class Renderer {
     return [s[0], s[1] - lift - drawH + 6 * z];
   }
 
-  /* Minimal fallback figure if WebP sprites fail to load */
   drawFallbackEntity(ent, cam, isPlayer, g, fd, sc, s, lift){
     const pal = isPlayer ? PAL.player : (PAL[ent.k] || PAL.foot);
-    const bob = Math.sin((ent.ph || 0) * 0.5) * 1.2;
+    const bob = SET.reducedMotion ? 0 : Math.sin((ent.ph || 0) * 0.5) * 1.2;
     g.save();
     g.translate(s[0], s[1] - lift);
     g.scale(fd * sc, sc);
@@ -489,34 +623,36 @@ export class Renderer {
     g.restore();
   }
 
-  /* Enemy telegraph/stagger marker above head */
+  /* Enemy telegraph/stagger marker above head (symbol + color) */
   drawMark(ent, cam, top){
     const g = this.g;
     if (ent.dead) return;
     if (ent.st === 's') {
-      const pulse = 1 + 0.16 * Math.sin(this.time * 0.25);
+      const pulse = SET.reducedMotion ? 1 : (1 + 0.16 * Math.sin(this.time * 0.25));
       g.save();
       g.translate(top[0], top[1] - 24);
       g.scale(pulse, pulse);
       g.fillStyle = '#d4a24a';
-      g.beginPath(); g.arc(0, 0, 9, 0, PI2); g.fill();
+      g.beginPath(); g.arc(0, 0, 10, 0, PI2); g.fill();
       g.fillStyle = '#a8231b';
-      g.beginPath(); g.arc(0, 0, 4.5, 0, PI2); g.fill();
+      g.beginPath(); g.arc(0, 0, 5, 0, PI2); g.fill();
       g.restore();
     } else if (ent.st === 't' && isPerilous(ent.at)) {
       const c = COL[ent.at] || COL.thr;
+      const cue = attackCue(ent.at);
       g.save();
-      g.fillStyle = `rgb(${c})`;
-      g.font = 'bold 24px Georgia';
       g.textAlign = 'center';
-      g.shadowColor = 'rgba(0,0,0,0.85)';
+      g.fillStyle = `rgb(${c})`;
+      g.shadowColor = 'rgba(0,0,0,0.9)';
       g.shadowBlur = 6;
-      g.fillText('危', top[0], top[1] - 18);
+      g.font = 'bold 24px Georgia';
+      g.fillText(`${cue.kanji}`, top[0], top[1] - 24);
+      g.font = 'bold 12px Georgia';
+      g.fillText(cue.sym, top[0], top[1] - 10);
       g.restore();
     }
   }
 
-  /* Enemy posture bar above head */
   drawBars(ent, cam, top){
     const g = this.g;
     if (ent.dead || ent.k === 'boss' || ent.po <= 0) return;
@@ -540,7 +676,7 @@ export class Renderer {
       const y = s[1] - p.z * cam.z;
       const a = Math.max(0, 1 - p.life / p.maxLife);
       g.save();
-      g.globalAlpha = a;
+      g.globalAlpha = p.kind === 'dust' ? a * 0.45 : a;
       if (p.kind === 'spark') {
         g.strokeStyle = p.color;
         g.lineWidth = Math.max(1.2, p.size * cam.z);
@@ -597,9 +733,6 @@ export class Renderer {
     });
   }
 
-  /* ------------------------------------------------------------------ */
-  /* Atmosphere, wave banner, minimap, tips, end stats                   */
-  /* ------------------------------------------------------------------ */
   drawAtmosphere(world){
     const g = this.g;
     const mist = g.createLinearGradient(0, this.h * 0.52, 0, this.h);
@@ -607,13 +740,13 @@ export class Renderer {
     mist.addColorStop(1, 'rgba(34, 22, 18, 0.28)');
     g.fillStyle = mist;
     g.fillRect(0, this.h * 0.52, this.w, this.h * 0.48);
-    if (!world.leaves) return;
+    if (!world.leaves || SET.reducedMotion) return;
     world.leaves.forEach(l => {
       g.save();
       g.translate(l.x, l.y);
       g.rotate(l.r);
       g.fillStyle = l.c;
-      g.globalAlpha = 0.76;
+      g.globalAlpha = 0.74;
       g.beginPath();
       g.ellipse(0, 0, l.s, l.s * 0.48, 0, 0, PI2);
       g.fill();
@@ -664,7 +797,7 @@ export class Renderer {
     });
     if (world.hazards) {
       world.hazards.forEach(h => {
-        g.fillStyle = 'rgba(255, 110, 40, 0.45)';
+        g.fillStyle = h.t < h.warn ? 'rgba(255, 165, 60, 0.35)' : 'rgba(255, 90, 35, 0.6)';
         g.beginPath(); g.arc(cx + h.x * sc, cy + h.y * sc, Math.max(2, h.r * sc), 0, PI2); g.fill();
       });
     }
@@ -672,7 +805,7 @@ export class Renderer {
       if (e.dead && e.reviveT <= 0) return;
       g.fillStyle = e.k === 'boss' ? '#e2a63c' : (e.k === 'revenant' ? '#7fd8cc' : '#d8cfbf');
       g.beginPath();
-      g.arc(cx + e.x * sc, cy + e.y * sc, e.k === 'boss' ? 4 : 2.5, 0, PI2);
+      g.arc(cx + e.x * sc, cy + e.y * sc, e.k === 'boss' ? 4 : 2.6, 0, PI2);
       g.fill();
     });
     g.fillStyle = '#d83a2c';
@@ -686,13 +819,13 @@ export class Renderer {
   }
 
   drawTips(world){
-    if (world.t >= 1500) return;
+    if (world.mode !== 'standard' || world.t >= 1500) return;
     const g = this.g;
     const tips = [
-      'Right click just before the flash lands to deflect.',
-      'Crimson line: dodge toward the foe to counter the thrust.',
-      'Amber ring: press Shift to hop over the sweep.',
-      'Fill their posture bar, then strike to land a deathblow.'
+      'White outline (◇): tap Right Click just before impact to deflect.',
+      'Crimson arrow (▲): dodge toward the foe with Space to counter.',
+      'Amber arc (⌒): press Shift to hop over the sweep.',
+      'Violet hexagon (⬡): dodge away — grabs cannot be blocked.'
     ];
     const tt = world.t % 375;
     const a = Math.max(0, Math.min(1, tt / 30, (375 - tt) / 30));
@@ -706,9 +839,7 @@ export class Renderer {
     g.restore();
   }
 
-  drawEndStats(){
-    // End-of-run stats are rendered inside the DOM summary panel.
-  }
+  drawEndStats(){}
 
   /* ------------------------------------------------------------------ */
   /* Main in-game render                                                 */
@@ -723,8 +854,9 @@ export class Renderer {
     g.fillStyle = '#0a0807';
     g.fillRect(0, 0, this.w, this.h);
 
-    const sx = world.shake > 0.3 ? (Math.random() - 0.5) * world.shake * SET.shake : 0;
-    const sy = world.shake > 0.3 ? (Math.random() - 0.5) * world.shake * SET.shake : 0;
+    const shakeMult = SET.reducedMotion ? 0 : SET.shake;
+    const sx = world.shake > 0.3 ? (Math.random() - 0.5) * world.shake * shakeMult : 0;
+    const sy = world.shake > 0.3 ? (Math.random() - 0.5) * world.shake * shakeMult : 0;
 
     // World-space pass: arena floor, fire hazards, telegraph decals
     g.save();
@@ -741,6 +873,8 @@ export class Renderer {
     // Screen-space depth-sorted pass: props + player + enemies
     g.save();
     g.translate(sx, sy);
+    this.drawTimingCue(world, cam);
+
     const drawables = [];
     if (this.assets.props) {
       this.assets.props.forEach(prop => {
@@ -748,7 +882,7 @@ export class Renderer {
       });
     }
     world.enemies.forEach(e => {
-      if (e.dead && e.reviveT <= 0) return;
+      if (e.dead && e.reviveT <= 0 && e.deathT <= 0) return;
       drawables.push({ y: e.y, kind: 'enemy', ent: e });
     });
     drawables.push({ y: P.y, kind: 'player', ent: P });
@@ -773,14 +907,14 @@ export class Renderer {
 
     this.present(world);
     if (SET.atm) this.drawAtmosphere(world);
+    this.drawOffscreenIndicators(world, cam);
     this.drawBanner(world);
     this.drawMinimap(world);
     this.drawTips(world);
-    this.drawEndStats(world);
   }
 
   /* ------------------------------------------------------------------ */
-  /* Menu attractor (idle scene behind the main menu)                    */
+  /* Menu attractor                                                      */
   /* ------------------------------------------------------------------ */
   drawAttractor(t, cam){
     this.time = t;
@@ -804,11 +938,11 @@ export class Renderer {
     }
     const boss = {
       x: 150, y: -35, fa: Math.PI, wa: Math.PI, ph: t * 0.08, animT: t * 0.9,
-      sc: 1.2, lift: 0, st: 'i', k: 'boss', hp: 180, mhp: 180, po: 0, moving: false, phase: 1
+      sc: 1.2, lift: 0, st: 'i', k: 'boss', hp: 180, mhp: 180, po: 0, moving: false, phase: 1, dead: false
     };
     const hero = {
       x: -40, y: 80, fa: 0, wa: 0, ph: t * 0.08, animT: t * 0.9,
-      sc: 1.0, lift: 0, st: 'i', k: 'player', hp: 100, maxHp: 100, po: 0, moving: false
+      sc: 1.0, lift: 0, st: 'i', k: 'player', hp: 100, maxHp: 100, po: 0, moving: false, dead: false
     };
     drawables.push({ y: boss.y, kind: 'enemy', ent: boss });
     drawables.push({ y: hero.y, kind: 'player', ent: hero });
@@ -821,9 +955,6 @@ export class Renderer {
     this.present({ shake: 0, flash: 0, lowHpTint: 0 });
   }
 
-  /* ------------------------------------------------------------------ */
-  /* Vignette, low-health tint, hit flash                                */
-  /* ------------------------------------------------------------------ */
   present(world){
     const g = this.g;
     const vg = g.createRadialGradient(
@@ -839,7 +970,8 @@ export class Renderer {
       g.fillRect(0, 0, this.w, this.h);
     }
     if (world.flash > 0) {
-      g.fillStyle = `rgba(255, 248, 232, ${(world.flash / 14) * 0.45})`;
+      const cap = SET.reducedFlash ? 0.14 : 0.42;
+      g.fillStyle = `rgba(255, 248, 232, ${(world.flash / 14) * cap})`;
       g.fillRect(0, 0, this.w, this.h);
     }
   }

@@ -20,6 +20,9 @@
       <div class="divider"></div>
       <nav>
         <button id="btnStart" class="primary">Begin the hunt</button>
+        <button id="btnTutorial">Tutorial <span id="tutBadge" class="menu-badge hidden">Cleared</span></button>
+        <button id="btnPractice">Practice dojo</button>
+        <button id="btnRecords">Records &amp; honors</button>
         <button id="btnControls">How to fight</button>
         <button id="btnSettings">Settings</button>
         <button id="btnSound">Sound: On</button>
@@ -27,16 +30,17 @@
       <div id="controls" class="controls hidden">
         <h3>Controls</h3>
         <table>
-          <tr><td>W A S D</td><td>Move (screen-relative)</td></tr>
+          <tr><td>W A S D</td><td>Move (screen-relative, remappable)</td></tr>
           <tr><td>Mouse</td><td>Aim your facing / strikes</td></tr>
           <tr><td>Left Click</td><td>Strike &bull; on a staggered foe: Deathblow</td></tr>
           <tr><td>Right Click</td><td>Tap to Deflect &bull; Hold to Guard</td></tr>
-          <tr><td>Space</td><td>Dodge-step &bull; dodge <i>toward</i> a crimson thrust to Counter</td></tr>
-          <tr><td>Shift</td><td>Hop over amber sweeps</td></tr>
+          <tr><td>Space</td><td>Dodge-step &bull; dodge <i>toward</i> a crimson thrust (▲) to Counter</td></tr>
+          <tr><td>Shift</td><td>Hop over amber sweeps (⌒)</td></tr>
           <tr><td>Q</td><td>Shockwave (2 Spirit Emblems)</td></tr>
-          <tr><td>R</td><td>Rise again (after death)</td></tr>
+          <tr><td>Esc / P</td><td>Pause &amp; Settings</td></tr>
+          <tr><td>R</td><td>Return to menu (after run ends)</td></tr>
         </table>
-        <p class="hint">White outline: Deflect &bull; Crimson line: Dodge toward the foe &bull; Amber ring: Hop &bull; Violet circle: Dodge out</p>
+        <p class="hint">White outline (◇): Deflect &bull; Crimson arrow (▲): Dodge toward foe &bull; Amber arc (⌒): Hop &bull; Violet hexagon (⬡): Dodge out — cannot block</p>
       </div>
     </div>
   </div>
@@ -71,12 +75,12 @@
             <div class="bar posture"><div class="fill" id="barPo"></div></div>
           </div>
           <div class="resource-row">
-            <div class="emblem-wrap" title="Spirit Emblems (gained by deflects &amp; deathblows)">
+            <div class="emblem-wrap" title="Spirit Emblems (gained by perfect deflects, counters &amp; deathblows)">
               <div class="emblems" id="emblems"></div>
               <span class="emblem-count" id="valEm">0/6</span>
             </div>
             <button type="button" class="ability" id="abilityQ" title="Q — Shockwave (2 emblems)">
-              <span class="ab-key">Q</span>
+              <span class="ab-key" id="abKeyQ">Q</span>
               <span class="ab-meta">Wave</span>
             </button>
           </div>
@@ -87,7 +91,7 @@
       <section class="hud-center" aria-label="Score and wave progress">
         <div class="score-line">
           <div class="score-block">
-            <span class="hud-kicker">Score</span>
+            <span class="hud-kicker" id="scoreKicker">Score</span>
             <span class="score-num" id="scoreVal">00000</span>
           </div>
           <span class="score-sep" aria-hidden="true"></span>
@@ -137,7 +141,7 @@
           <div class="bar boss-po"><div class="fill" id="barBossPo"></div></div>
           <div class="boss-meta-row">
             <div class="pips" id="bossPips" title="Deathblows remaining"></div>
-            <span class="boss-hp-text" id="valBossHp">180 / 180</span>
+            <span class="boss-hp-text" id="valBossHp">190 / 190</span>
           </div>
         </div>
       </div>
@@ -150,26 +154,69 @@
       <span class="toast-chain" id="toastChain"></span>
     </div>
 
-    <!-- Bottom-Left: Subtle keybind strip -->
+    <!-- Interactive Tutorial Card (only shown in Tutorial mode) -->
+    <aside id="tutorialCard" class="mode-card hidden" aria-live="polite">
+      <div class="mode-card-head">
+        <span class="hud-kicker" id="tutStepNum">Lesson 1 / 9</span>
+        <button type="button" id="btnSkipTut" class="mini-btn">Skip Tutorial</button>
+      </div>
+      <div class="mode-card-title" id="tutTitle">Movement &amp; Facing</div>
+      <p class="mode-card-body" id="tutPrompt">Move with WASD and aim with the mouse.</p>
+      <div class="mode-card-goal" id="tutGoal">Move across the courtyard</div>
+    </aside>
+
+    <!-- Practice Dojo Bar (only shown in Practice mode) -->
+    <aside id="practiceBar" class="mode-card practice-card hidden" aria-label="Practice controls">
+      <div class="mode-card-head">
+        <span class="hud-kicker">Practice Dojo</span>
+        <div class="prac-controls">
+          <select id="pracEnemy" aria-label="Select sparring foe">
+            <option value="foot">Duelist (Ashen Footman)</option>
+            <option value="lance">Thrust Sentinel (Lancer)</option>
+            <option value="reav">Heavy Guard (Reaver)</option>
+            <option value="revenant">Spirit Duelist (Revenant)</option>
+            <option value="boss">Matsuri (Boss)</option>
+          </select>
+          <button type="button" id="btnPracReset" class="mini-btn">Respawn</button>
+          <button type="button" id="btnPracExit" class="mini-btn">Exit</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Live Achievement Unlock Toast -->
+    <div id="achToast" class="ach-toast hidden" role="status" aria-live="polite">
+      <span class="hud-kicker">Honor Unlocked</span>
+      <strong id="achToastTitle">First Blood</strong>
+      <span id="achToastDesc">Land your first deathblow.</span>
+    </div>
+
+    <!-- Bottom-Left: Dynamic keybind strip -->
     <div class="hud-keys" aria-label="Controls">
-      <span><kbd>WASD</kbd> Move</span>
+      <span><kbd id="kbdMove">WASD</kbd> Move</span>
       <span class="meta-dot" aria-hidden="true">·</span>
       <span><kbd>LMB</kbd> Strike</span>
       <span class="meta-dot" aria-hidden="true">·</span>
       <span><kbd>RMB</kbd> Deflect</span>
       <span class="meta-dot" aria-hidden="true">·</span>
-      <span><kbd>Space</kbd> Dodge</span>
+      <span><kbd id="kbdDodge">Space</kbd> Dodge</span>
       <span class="meta-dot" aria-hidden="true">·</span>
-      <span><kbd>Shift</kbd> Hop</span>
+      <span><kbd id="kbdHop">Shift</kbd> Hop</span>
       <span class="meta-dot" aria-hidden="true">·</span>
-      <span><kbd>Q</kbd> Wave</span>
+      <span><kbd id="kbdShock">Q</kbd> Wave</span>
     </div>
   </div>
 
   <!-- game over / victory -->
   <div id="gameover" class="overlay hidden">
     <div class="panel end-panel">
-      <div id="goTitle" class="big">死</div>
+      <div class="end-top-row">
+        <div id="goTitle" class="big">死</div>
+        <div class="end-grade-box" aria-label="Performance grade">
+          <span class="hud-kicker">Grade</span>
+          <strong id="endGrade">C</strong>
+          <span id="endRating" class="end-rating">0/100</span>
+        </div>
+      </div>
       <div id="goSub">You fell.</div>
       <div class="end-score-row">
         <div class="end-score-box">
@@ -190,8 +237,13 @@
         <div><span>Perfect</span><strong id="endPerfect">0</strong></div>
         <div><span>Deathblows</span><strong id="endDeathblows">0</strong></div>
         <div><span>Counters</span><strong id="endCounters">0</strong></div>
+        <div><span>Damage Taken</span><strong id="endDamage">0</strong></div>
         <div><span>Best Streak</span><strong id="endStreak">0×</strong></div>
         <div><span>Accuracy</span><strong id="endAcc">0%</strong></div>
+      </div>
+      <div id="endAchWrap" class="end-ach-wrap hidden">
+        <span class="hud-kicker">Honors Unlocked</span>
+        <div id="endAchList" class="end-ach-list"></div>
       </div>
       <div id="goHint" class="hint">Press R to return to the menu.</div>
       <div class="end-actions">
@@ -201,16 +253,59 @@
     </div>
   </div>
 
+  <!-- records & achievements modal -->
+  <div id="recordsModal" class="overlay hidden" role="dialog" aria-label="Records and honors" aria-modal="true">
+    <div class="settings-panel records-panel">
+      <h2>Records &amp; Honors</h2>
+      <div class="records-summary">
+        <div><span>Best Score</span><strong id="recBestScore">0</strong></div>
+        <div><span>Best Grade</span><strong id="recBestGrade">—</strong></div>
+        <div><span>Victories</span><strong id="recWins">0 / 0</strong></div>
+        <div><span>Best Streak</span><strong id="recBestStreak">0×</strong></div>
+        <div><span>Perfect Chain</span><strong id="recPerfStreak">0</strong></div>
+        <div><span>Total Slain</span><strong id="recKills">0</strong></div>
+      </div>
+      <h3 class="sub-head">Achievements</h3>
+      <div id="achGrid" class="ach-grid"></div>
+      <div class="settings-actions">
+        <button id="btnCloseRecords">Back</button>
+      </div>
+    </div>
+  </div>
+
   <!-- settings panel -->
   <div id="pm" class="overlay hidden" role="dialog" aria-label="Settings" aria-modal="true">
     <div class="settings-panel">
       <h2>Settings</h2>
-      <label>Master volume <span id="volVal">90%</span><input id="s_vol" type="range" min="0" max="100"></label>
-      <label>Camera zoom <span id="zoomVal">100%</span><input id="s_zoom" type="range" min="70" max="130"></label>
-      <label>Screen shake <select id="s_shake"><option value="1">On</option><option value="0">Off</option></select></label>
-      <label>Mist and falling leaves <select id="s_atm"><option value="1">On</option><option value="0">Off</option></select></label>
-      <label>Damage numbers <select id="s_dmg"><option value="1">On</option><option value="0">Off</option></select></label>
-      <label>Difficulty <select id="s_diff"><option value="0.6">Gentle</option><option value="1">Standard</option><option value="1.5">Brutal</option></select></label>
+      <div class="settings-group">
+        <h3>Audio</h3>
+        <label>Master volume <span id="volVal">90%</span><input id="s_vol" type="range" min="0" max="100"></label>
+        <label>Music volume <span id="musicVal">55%</span><input id="s_music" type="range" min="0" max="100"></label>
+        <label>SFX volume <span id="sfxVal">95%</span><input id="s_sfx" type="range" min="0" max="100"></label>
+      </div>
+      <div class="settings-group">
+        <h3>Display &amp; Accessibility</h3>
+        <label>Camera zoom <span id="zoomVal">100%</span><input id="s_zoom" type="range" min="70" max="130"></label>
+        <label>Particle density <span id="partVal">100%</span><input id="s_particles" type="range" min="35" max="125"></label>
+        <label>Screen shake <select id="s_shake"><option value="1">On</option><option value="0">Off</option></select></label>
+        <label>Mist and falling leaves <select id="s_atm"><option value="1">On</option><option value="0">Off</option></select></label>
+        <label>Damage numbers <select id="s_dmg"><option value="1">On</option><option value="0">Off</option></select></label>
+        <label>Reduced motion <select id="s_redMotion"><option value="0">Off</option><option value="1">On</option></select></label>
+        <label>Reduced flashing <select id="s_redFlash"><option value="0">Off</option><option value="1">On</option></select></label>
+        <label>Difficulty <select id="s_diff"><option value="0.6">Gentle</option><option value="1">Standard</option><option value="1.5">Brutal</option></select></label>
+        <div class="settings-inline-row">
+          <button type="button" id="btnFullscreen" class="mini-btn">Toggle Fullscreen</button>
+          <button type="button" id="btnResetSettings" class="mini-btn">Reset Defaults</button>
+        </div>
+      </div>
+      <div class="settings-group">
+        <div class="sub-head-row">
+          <h3>Key Bindings</h3>
+          <button type="button" id="btnResetKeys" class="mini-btn">Reset Keys</button>
+        </div>
+        <div id="remapGrid" class="remap-grid"></div>
+        <p id="remapHint" class="hint-sm">Click any action button, then press a key to rebind (Esc cancels).</p>
+      </div>
       <div class="settings-actions">
         <button id="rs">Resume</button>
         <button id="rt">Restart run</button>
