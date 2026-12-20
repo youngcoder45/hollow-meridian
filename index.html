@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hollow Meridian</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Sekiro-style posture combat in a misty autumn isometric arena.">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game" aria-label="Hollow Meridian arena" tabindex="0"></canvas>
+
+<div id="ui">
+  <!-- main menu -->
+  <div id="menu" class="overlay">
+    <div class="panel">
+      <div class="seal" aria-hidden="true">子午</div>
+      <h1>Hollow<br><span>Meridian</span></h1>
+      <p class="tagline">A duel of posture in the autumn mist</p>
+      <div class="divider"></div>
+      <nav>
+        <button id="btnStart" class="primary">Begin the hunt</button>
+        <button id="btnControls">How to fight</button>
+        <button id="btnSettings">Settings</button>
+        <button id="btnSound">Sound: On</button>
+      </nav>
+      <div id="controls" class="controls hidden">
+        <h3>Controls</h3>
+        <table>
+          <tr><td>W A S D</td><td>Move (screen-relative)</td></tr>
+          <tr><td>Mouse</td><td>Aim your facing / strikes</td></tr>
+          <tr><td>Left Click</td><td>Strike &bull; on a staggered foe: Deathblow</td></tr>
+          <tr><td>Right Click</td><td>Tap to Deflect &bull; Hold to Guard</td></tr>
+          <tr><td>Space</td><td>Dodge-step &bull; dodge <i>toward</i> a crimson thrust to Counter</td></tr>
+          <tr><td>Shift</td><td>Hop over amber sweeps</td></tr>
+          <tr><td>Q</td><td>Shockwave (2 Spirit Emblems)</td></tr>
+          <tr><td>R</td><td>Rise again (after death)</td></tr>
+        </table>
+        <p class="hint">White outline: Deflect &bull; Crimson line: Dodge toward the foe &bull; Amber ring: Hop &bull; Violet circle: Dodge out</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- in-game HUD (DOM overlay) -->
+  <div id="hud" class="hidden">
+    <div class="hud-row">
+      <div class="stat">
+        <div class="label">Health</div>
+        <div class="bar health"><div class="fill" id="barHp"></div></div>
+      </div>
+      <div class="stat">
+        <div class="label">Posture</div>
+        <div class="bar posture"><div class="fill" id="barPo"></div></div>
+      </div>
+      <div class="emblems" id="emblems" title="Spirit Emblems (gained by deflects &amp; deathblows)"></div>
+      <div class="resurrect" id="resurrect" title="Ember Return charges"></div>
+      <div class="ability" id="abilityQ" title="Q &mdash; Shockwave (2 emblems)">Q</div>
+    </div>
+    <div id="wave">Wave 1 of 4</div>
+    <div id="boss" class="hidden">
+      <div class="boss-name" id="bossName">Matsuri, the Lantern Duelist</div>
+      <div class="bar boss-hp"><div class="fill" id="barBossHp"></div></div>
+      <div class="bar boss-po"><div class="fill" id="barBossPo"></div></div>
+      <div class="pips" id="bossPips"></div>
+    </div>
+  </div>
+
+  <!-- game over -->
+  <div id="gameover" class="overlay hidden">
+    <div class="panel" style="text-align:center;">
+      <div id="goTitle" class="big">死</div>
+      <div id="goSub">You fell.</div>
+      <div id="goHint" class="hint">Press R to rise again.</div>
+      <button id="btnRestart" class="primary">Return to the menu</button>
+    </div>
+  </div>
+
+  <!-- settings panel -->
+  <div id="pm" class="overlay hidden" role="dialog" aria-label="Settings" aria-modal="true">
+    <div class="settings-panel">
+      <h2>Settings</h2>
+      <label>Master volume <span id="volVal">90%</span><input id="s_vol" type="range" min="0" max="100"></label>
+      <label>Camera zoom <span id="zoomVal">100%</span><input id="s_zoom" type="range" min="70" max="130"></label>
+      <label>Screen shake <select id="s_shake"><option value="1">On</option><option value="0">Off</option></select></label>
+      <label>Mist and falling leaves <select id="s_atm"><option value="1">On</option><option value="0">Off</option></select></label>
+      <label>Damage numbers <select id="s_dmg"><option value="1">On</option><option value="0">Off</option></select></label>
+      <label>Difficulty <select id="s_diff"><option value="0.6">Gentle</option><option value="1">Standard</option><option value="1.5">Brutal</option></select></label>
+      <div class="settings-actions">
+        <button id="rs">Resume</button>
+        <button id="rt">Restart run</button>
+        <button id="qt">Quit to title</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
