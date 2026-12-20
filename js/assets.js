@@ -87,7 +87,7 @@ export class Assets {
     });
   }
 
-  /* Bake recoloured sheets for every enemy archetype before play starts. */
+  /* Bake recoloured sheets for legacy shared enemy sheets before play starts. */
   bakeTints(){
     const needed = {
       steel:   ['villain_idle', 'villain_attack'],

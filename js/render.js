@@ -352,15 +352,45 @@ export class Renderer {
   /* ------------------------------------------------------------------ */
   pickSprite(ent, isPlayer){
     if (isPlayer) {
-      const sheetName = ent.moving || ent.dd > 0 ? 'hero_walk' : 'hero_idle';
+      // Priority: stun > hop > dodge > guard/deflect > attack > walk > idle
+      const posesMeta = SPRITE_SHEETS.hero_poses;
+      const posesImg = this.assets.getSheet('hero_poses');
+      if (posesImg && posesMeta) {
+        if (ent.stun > 0) {
+          return { img: posesImg, meta: posesMeta, frame: 3, height: 108, footPad: 8 };
+        }
+        if (ent.hop > 0) {
+          return { img: posesImg, meta: posesMeta, frame: 2, height: 114, footPad: 12 };
+        }
+        if (ent.dd > 0) {
+          return { img: posesImg, meta: posesMeta, frame: 1, height: 108, footPad: 8 };
+        }
+        if (ent.def > 0 || ent.gd) {
+          return { img: posesImg, meta: posesMeta, frame: 0, height: 110, footPad: 8 };
+        }
+      }
+
+      if (ent.at > 0) {
+        const atkMeta = SPRITE_SHEETS.hero_attack;
+        const atkImg = this.assets.getSheet('hero_attack');
+        if (atkImg && atkMeta) {
+          const p = 1 - ent.at / (ent.atMax || 16);
+          const frame = Math.min(atkMeta.frames - 1, Math.floor(p * atkMeta.frames));
+          // Slightly taller draw box so overhead raised katana keeps body height consistent
+          return { img: atkImg, meta: atkMeta, frame, height: 118, footPad: 9 };
+        }
+      }
+
+      const sheetName = ent.moving ? 'hero_walk' : 'hero_idle';
       const meta = SPRITE_SHEETS[sheetName];
       const img = this.assets.getSheet(sheetName);
       if (!img || !meta) return null;
-      const speed = ent.dd > 0 ? 0.45 : (ent.moving ? 0.24 : 0.14);
+      const speed = ent.moving ? 0.24 : 0.14;
       const frame = Math.floor((ent.animT || ent.ph || 0) * speed) % meta.frames;
       return { img, meta, frame, height: 108, footPad: 8 };
     }
 
+    // Revenant uses its dedicated pixel-art sheet
     if (ent.k === 'revenant') {
       const meta = SPRITE_SHEETS.revenant_attack;
       const img = this.assets.getSheet('revenant_attack', 'ghost');
@@ -374,6 +404,54 @@ export class Renderer {
         frame = Math.floor((ent.animT || ent.ph || 0) * 0.12) % 4;
       }
       return { img, meta, frame, height: 108, footPad: 6 };
+    }
+
+    // Ashen Footman — bespoke steel-grey ashigaru swordsman silhouette
+    if (ent.k === 'foot') {
+      const meta = SPRITE_SHEETS.footman;
+      const img = this.assets.getSheet('footman');
+      if (img && meta) {
+        let frame = 0;
+        if (ent.st === 't') frame = 1;
+        else if (ent.st === 'r') frame = (ent.tm > 14 ? 2 : 3);
+        else if (ent.st === 's') frame = 3;
+        return { img, meta, frame, height: 112, footPad: 8 };
+      }
+    }
+
+    // Hook-Spear Lancer — bespoke crimson jingasa hat & long yari spear
+    if (ent.k === 'lance') {
+      const meta = SPRITE_SHEETS.lancer;
+      const img = this.assets.getSheet('lancer');
+      if (img && meta) {
+        let frame = 0;
+        if (ent.st === 't') frame = 1;
+        else if (ent.st === 'r') frame = (ent.tm > 18 ? 2 : 3);
+        else if (ent.st === 's') frame = 3;
+        return { img, meta, frame, height: 114, footPad: 8 };
+      }
+    }
+
+    // Matsuri, the Lantern Duelist — bespoke dark-gold cloak & glowing lantern
+    if (ent.k === 'boss') {
+      const meta = SPRITE_SHEETS.boss_matsuri;
+      const img = this.assets.getSheet('boss_matsuri');
+      if (img && meta) {
+        let frame = 0;
+        if (ent.st === 't') frame = 1;
+        else if (ent.st === 'r') frame = (ent.tm > 12 ? 2 : 0);
+        else if (ent.phase === 2 && Math.floor((ent.animT || 0) / 40) % 3 === 0) frame = 3;
+        return { img, meta, frame, height: 120, footPad: 9 };
+      }
+    }
+
+    // Hollow Reaver — hulking horned oni mask & heavy odachi on windup
+    if (ent.k === 'reav' && ent.st === 't') {
+      const meta = SPRITE_SHEETS.reaver_heavy;
+      const img = this.assets.getSheet('reaver_heavy');
+      if (img && meta) {
+        return { img, meta, frame: 0, height: 118, footPad: 8 };
+      }
     }
 
     const typeCfg = TYPES[ent.k] || TYPES.foot;
@@ -516,9 +594,17 @@ export class Renderer {
       if (!isPlayer && ent.dead && ent.deathT > 0) {
         g.rotate(fd * (1 - deathFade) * 0.45);
       } else if (isPlayer && ent.at > 0 && !SET.reducedMotion) {
-        g.rotate(fd * 0.08 * Math.sin((1 - ent.at / (ent.atMax || 16)) * Math.PI));
+        g.rotate(fd * 0.04 * Math.sin((1 - ent.at / (ent.atMax || 16)) * Math.PI));
       } else if (!isPlayer && ent.st === 's' && !SET.reducedMotion) {
         g.translate(Math.sin(this.time * 0.8) * 1.6, 0);
+      } else if (!isPlayer && (ent.k === 'foot' || ent.k === 'lance' || ent.k === 'boss') && !SET.reducedMotion) {
+        // Gentle stride bob when moving / breathing squash when idle
+        if (ent.moving && ent.st !== 't' && ent.st !== 'r') {
+          g.translate(0, -Math.abs(Math.sin((ent.animT || 0) * 0.22)) * 4 * z);
+        } else if (ent.st === 'i' || ent.st === 'p') {
+          const breathe = 1 + Math.sin((ent.animT || 0) * 0.08) * 0.014;
+          g.scale(1, breathe);
+        }
       }
       g.scale(fd, 1);
       g.imageSmoothingEnabled = false;
@@ -533,6 +619,33 @@ export class Renderer {
       g.globalAlpha = deathFade;
       this.drawFallbackEntity(ent, cam, isPlayer, g, fd, u * z, s, lift);
       g.restore();
+    }
+
+    // Pre-impact weapon anticipation glint (watch the enemy silhouette, not just decals!)
+    if (!isPlayer && !ent.dead && ent.st === 't') {
+      const rem = (ent.du || 34) - (ent.tm || 0);
+      if (rem <= 11 && rem >= 0) {
+        const gp = 1 - rem / 11;
+        const gx = s[0] + fd * (ent.k === 'lance' ? 38 : 20) * u * z;
+        const gy = s[1] - drawH * (ent.k === 'lance' ? 0.44 : 0.72);
+        const rad = (10 + Math.sin(gp * Math.PI) * 14) * z;
+        const col = ent.at === 'thr' ? '255,95,82' : (ent.at === 'swp' ? '255,196,76' : (ent.at === 'grab' ? '208,128,245' : '255,248,220'));
+        g.save();
+        g.translate(gx, gy);
+        g.fillStyle = `rgba(${col}, ${SET.reducedFlash ? 0.65 : 0.95})`;
+        g.beginPath();
+        g.moveTo(0, -rad);
+        g.lineTo(rad * 0.22, -rad * 0.22);
+        g.lineTo(rad, 0);
+        g.lineTo(rad * 0.22, rad * 0.22);
+        g.lineTo(0, rad);
+        g.lineTo(-rad * 0.22, rad * 0.22);
+        g.lineTo(-rad, 0);
+        g.lineTo(-rad * 0.22, -rad * 0.22);
+        g.closePath();
+        g.fill();
+        g.restore();
+      }
     }
 
     // Hit flash glint overlay
