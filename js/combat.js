@@ -1,50 +1,49 @@
 /**
- * Hollow Meridian — combat helpers.
- * Pure hit-testing geometry used by both the simulation (world.js) and the
- * renderer (render.js) so telegraph decals always match the real hitboxes.
+ * Hollow Meridian &mdash; combat helpers.
+ * Pure hit-testing & damage math used by the world update step.
  */
-import { ATK } from './entities.js';
+import { ATK, PI2 } from './entities.js';
 
 export const DEFLECT_WINDOW = 12;      // frames before impact a tap deflects
 export const PERFECT_FRAMES   = 5;     // first frames of the window = perfect
 
-/* Shared hitbox dimensions (world units). */
-export const HIT = {
-  player: { r: 78, half: 1.15 },
-  std:    { r: 94, half: 1.00 },
-  swp:    { r: 132, half: 2.35 },      // ~270° sweeping arc
-  grab:   { r: 94 },
-  thr:    { len: 166, width: 30 }
-};
-
-/* Player strike arc, pointing along the mouse-aimed facing. */
+/* Build a player attack hitbox (arc in front of facing). */
 export function playerHitbox(p){
-  return { kind: 'arc', x: p.x, y: p.y, ang: p.fa, half: HIT.player.half, r: HIT.player.r };
+  return { kind: 'arc', x: p.x, y: p.y, a: p.fa - 1.05, b: p.fa + 1.05, r: 70 };
 }
 
-/* Enemy attack hitbox based on its current attack id. */
+/* Build an enemy attack hitbox based on its attack type. */
 export function enemyHitbox(e){
   if (e.at === 'thr') {
-    return { kind: 'line', x: e.x, y: e.y, a: e.lk, len: HIT.thr.len, width: HIT.thr.width };
+    return { kind: 'line', x: e.x, y: e.y, a: e.lk, len: 150, width: 30 };
   }
   if (e.at === 'swp') {
-    return { kind: 'arc', x: e.x, y: e.y, ang: e.lk, half: HIT.swp.half, r: HIT.swp.r };
+    return { kind: 'arc', x: e.x, y: e.y, a: e.lk - PI2 / 2, b: e.lk + PI2 / 2, r: 125 };
   }
   if (e.at === 'grab') {
-    return { kind: 'circle', x: e.x, y: e.y, r: HIT.grab.r };
+    return { kind: 'circle', x: e.x, y: e.y, r: 85 };
   }
-  return { kind: 'arc', x: e.x, y: e.y, ang: e.lk, half: HIT.std.half, r: HIT.std.r };
+  return { kind: 'arc', x: e.x, y: e.y, a: e.lk - 0.95, b: e.lk + 0.95, r: 90 };
 }
 
-/* Point vs facing arc. */
+/* Point vs arc hitbox. */
 export function pointInArc(px, py, hb){
   const dx = px - hb.x;
   const dy = py - hb.y;
-  if (dx * dx + dy * dy > hb.r * hb.r) return false;
-  let diff = Math.atan2(dy, dx) - hb.ang;
-  while (diff > Math.PI) diff -= Math.PI * 2;
-  while (diff < -Math.PI) diff += Math.PI * 2;
-  return Math.abs(diff) <= hb.half;
+  const d = Math.hypot(dx, dy);
+  if (d > hb.r) return false;
+  let ang = Math.abs(Math.atan2(dy, dx) - hb.a);
+  if (ang > Math.PI) ang = PI2 - ang;
+  const half = hb.b != null ? Math.abs(hb.b - hb.a) : 0;
+  if (hb.b != null) {
+    // sweep arc: normalise start angle so the arc covers hb.a..hb.b across PI
+    const start = hb.a - half;
+    let diff = Math.atan2(dy, dx) - start;
+    while (diff < -Math.PI) diff += PI2;
+    while (diff > Math.PI) diff -= PI2;
+    return Math.abs(diff) <= half + 0.15;
+  }
+  return ang < 1.05;
 }
 
 /* Point vs line (thrust corridor) hitbox. */
@@ -58,12 +57,10 @@ export function pointInLine(px, py, hb){
 
 /* Point vs circle hitbox. */
 export function pointInCircle(px, py, hb){
-  const dx = px - hb.x;
-  const dy = py - hb.y;
-  return dx * dx + dy * dy < hb.r * hb.r;
+  return Math.hypot(px - hb.x, py - hb.y) < hb.r;
 }
 
-/* Test whether a world point is inside any hitbox shape. */
+/* Test whether a world point is inside an enemy attack hitbox. */
 export function hitTest(px, py, hb){
   if (hb.kind === 'arc') return pointInArc(px, py, hb);
   if (hb.kind === 'line') return pointInLine(px, py, hb);
@@ -75,9 +72,4 @@ export function hitTest(px, py, hb){
 export function addPosture(e, v){
   e.po = Math.min(100, e.po + v);
   return e.po >= 100 && e.st !== 's';
-}
-
-/* Attack ids that are perilous ("危") tells. */
-export function isPerilous(at){
-  return !!(ATK[at] && ATK[at].pe);
 }

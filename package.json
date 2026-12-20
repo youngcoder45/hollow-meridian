@@ -1,0 +1,19 @@
+{
+  "name": "hollow-meridian",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sekiro-style posture combat in a misty autumn isometric arena.",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --input-type=module -e \"import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; for (const f of ['server.js', ...fs.readdirSync('js').filter(x => x.endsWith('.js')).map(x => 'js/' + x)]) execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' });\"",
+    "lint": "node --input-type=module -e \"import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; for (const f of ['server.js', ...fs.readdirSync('js').filter(x => x.endsWith('.js')).map(x => 'js/' + x)]) execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' });\""
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

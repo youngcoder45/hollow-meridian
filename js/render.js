@@ -18,6 +18,19 @@ export class Renderer {
     // Asset cache and promises for loading
     this.assetCache = {};
     this.assetPromises = {};
+    this.worldParticles = [];
+    this.worldTexts = [];
+    this.worldDamageNumbers = [];
+  }
+
+  resize(w, h, dpr = 1){
+    this.w = w;
+    this.h = h;
+    const canvas = this.g.canvas;
+    canvas.width = Math.max(1, Math.round(w * dpr));
+    canvas.height = Math.max(1, Math.round(h * dpr));
+    this.g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.dpr = dpr;
   }
 
   // Load all character sprite assets
@@ -44,7 +57,7 @@ export class Renderer {
     if (this.assetCache[url]) return Promise.resolve(this.assetCache[url]);
     if (this.assetPromises[url]) return this.assetPromises[url];
     
-    return new Promise((resolve, reject) => {
+    const promise = new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
         this.assetCache[url] = img;
@@ -57,46 +70,8 @@ export class Renderer {
       };
       img.src = `${url}?v=${Date.now()}`; // Cache busting
     });
-  }
-
-  // Load all character sprite assets
-  async loadAssets() {
-    const assetUrls = [
-      'assets/hero.idle.png',
-      'assets/hero_walk.png',
-      'assets/villain_idle.png',
-      'assets/villian_attack.png'
-    ];
-    
-    // Load all assets in parallel
-    const loadPromises = assetUrls.map(url => this.loadAsset(url));
-    try {
-      await Promise.all(loadPromises);
-      console.log('All assets loaded successfully');
-    } catch (error) {
-      console.warn('Some assets failed to load, using procedural fallback:', error);
-    }
-  }
-
-  // Load a single image asset
-  async loadAsset(url) {
-    if (this.assetCache[url]) return Promise.resolve(this.assetCache[url]);
-    if (this.assetPromises[url]) return this.assetPromises[url];
-    
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        this.assetCache[url] = img;
-        console.log(`Loaded asset: ${url}`);
-        resolve(img);
-      };
-      img.onerror = (e) => {
-        console.warn(`Failed to load asset: ${url}`, e);
-        reject(new Error(`Failed to load asset: ${url}`));
-      };
-      // Add cache-busting query param to avoid browser cache issues
-      img.src = `${url}?v=${Date.now()}`;
-    });
+    this.assetPromises[url] = promise;
+    return promise;
   }
 
   /* world coordinate -> screen coordinate */
@@ -136,7 +111,7 @@ export class Renderer {
   drawWorld(){
     const g = this.g;
     if (this.assets.world){
-      g.drawImage(this.assets.world, -1200, -800);
+      g.drawImage(this.assets.world, -1200, -1130);
     }
   }
 
@@ -191,7 +166,7 @@ export class Renderer {
     g.scale(u, u);
     g.fillStyle = 'rgba(0,0,0,0.45)';
     g.beginPath();
-    g.ellipse(0, 0, 17, 17, 0, PI2);
+    g.ellipse(0, 0, 17, 17 * cam.ky, 0, 0, PI2);
     g.fill();
     g.restore();
 
@@ -199,14 +174,14 @@ export class Renderer {
     const sprite = this.getCharacterSprite(ent, isPlayer);
     if (sprite) {
       g.save();
-      g.translate(s[0], s[1]);
+      g.translate(s[0], s[1] - (ent.lift || 0) * cam.z);
       g.scale(fd * u * 0.8, u * 0.8); // Scale sprite appropriately
       
       // Calculate sprite position (centered on character)
       const spriteWidth = 64;
       const spriteHeight = 128;
       const spriteX = -spriteWidth / 2;
-      const spriteY = -spriteHeight / 2;
+      const spriteY = -spriteHeight + 16;
       
       g.drawImage(sprite, spriteX, spriteY, spriteWidth, spriteHeight);
       g.restore();
@@ -215,24 +190,23 @@ export class Renderer {
       this.drawFallbackEntity(ent, cam, isPlayer, g, fd, u);
     }
 
-    // Health bar background
-    const healthBarWidth = 54;
-    const healthBarHeight = 6;
-    const healthBarX = s[0] - healthBarWidth / 2;
-    const healthBarY = s[1] + 40;
+    // Health bar background (enemies only; player uses HUD)
+    if (!isPlayer) {
+      const maxHp = ent.mhp || ent.maxHp || 100;
+      const healthBarWidth = 54;
+      const healthBarHeight = 6;
+      const healthBarX = s[0] - healthBarWidth / 2;
+      const healthBarY = s[1] + 10;
 
-    g.save();
-    g.translate(healthBarX, healthBarY);
-    g.scale(1 / u, 1 / u);
-    
-    g.fillStyle = 'rgba(0,0,0,0.6)';
-    g.fillRect(0, 0, healthBarWidth, healthBarHeight);
-    
-    const healthPercentage = Math.max(0, ent.hp / ent.mhp);
-    g.fillStyle = '#a8231b';
-    g.fillRect(0, 0, healthBarWidth * healthPercentage, healthBarHeight);
-    
-    g.restore();
+      g.save();
+      g.translate(healthBarX, healthBarY);
+      g.fillStyle = 'rgba(0,0,0,0.6)';
+      g.fillRect(0, 0, healthBarWidth, healthBarHeight);
+      const healthPercentage = Math.max(0, Math.min(1, ent.hp / maxHp));
+      g.fillStyle = '#a8231b';
+      g.fillRect(0, 0, healthBarWidth * healthPercentage, healthBarHeight);
+      g.restore();
+    }
     
     return [s[0], s[1] - 66 * u];
   }
@@ -265,16 +239,19 @@ export class Renderer {
 
   /* Fallback procedural drawing for when images aren't available */
   drawFallbackEntity(ent, cam, isPlayer, g, fd, u){
-    // Use the original procedural drawing logic
+    const s = this.toScreen(ent.x, ent.y, cam);
+    g.save();
+    g.translate(s[0], s[1] - (ent.lift || 0) * cam.z);
     if (isPlayer) {
-      this.drawFallbackHero(ent, g, fd, u);
+      this.drawFallbackHero(ent, cam, g, fd, u);
     } else {
-      this.drawFallbackEnemy(ent, g, fd, u);
+      this.drawFallbackEnemy(ent, cam, g, fd, u);
     }
+    g.restore();
   }
 
   /* Original fallback hero drawing */
-  drawFallbackHero(ent, g, fd, u){
+  drawFallbackHero(ent, cam, g, fd, u){
     const bob = Math.sin(ent.ph * 0.5) * 1.0;
     const waist = -28 + bob;
     const headY = -54 + bob;
@@ -381,31 +358,108 @@ export class Renderer {
   }
 
   /* Original fallback enemy drawing */
-  drawFallbackEnemy(ent, g, fd, u){
-    const pal = PAL[ent.k];
+  drawFallbackEnemy(ent, cam, g, fd, u){
+    const pal = PAL[ent.k] || PAL.foot;
     const bob = Math.sin(ent.ph * 0.5) * 1.0;
+    const waist = -28 + bob;
+    const headY = -54 + bob;
 
     g.save();
     g.translate(0, 0);
     g.scale(fd * u, u);
 
-    const KC = {
-      p: ['#262733','#b32a20','#d7c2a4'],
-      foot: ['#5b4a32','#8b7a50','#cfa77a'],
-      lance: ['#2a1a1c','#a52a22','#c9a88a'],
-      reav: ['#7b3b2c','#4a2a20','#9a4c3a'],
-      boss: ['#ece8df','#a82a20','#dccab4']
-    };
-    const C = KC[ent.k];
-
-    // head silhouette
-    g.fillStyle = 'rgba(0,0,0,.45)';
+    // body
+    g.fillStyle = pal.body;
     g.beginPath();
-    g.ellipse(0,0,17,17*cam.ky,0,0,PI2);
+    g.moveTo(-10, waist - 4);
+    g.lineTo(10, waist - 4);
+    g.lineTo(12, -6);
+    g.lineTo(-12, -6);
     g.fill();
 
-    // drawing continues with all original enemy figure code...
-    // (truncated for brevity - original code preserved)
+    // sash
+    g.fillStyle = pal.sash;
+    g.fillRect(-11, -13, 22, 5);
+
+    // head
+    g.fillStyle = pal.head;
+    g.beginPath();
+    g.arc(1, headY, 6.5, 0, PI2);
+    g.fill();
+
+    // weapon
+    const wx = fd * Math.cos(ent.wa || 0);
+    const wy = Math.sin(ent.wa || 0) * cam.ky - 0.14;
+    const hx = 2 + wx * 13;
+    const hy = -38 + wy * 11;
+    g.strokeStyle = pal.weapon;
+    g.lineWidth = 2.8;
+    g.beginPath();
+    g.moveTo(hx, hy);
+    g.lineTo(hx + wx * 38, hy + wy * 38);
+    g.stroke();
+
+    g.restore();
+  }
+
+  /* Enemy telegraph/stagger marker above head */
+  drawMark(ent, cam, top){
+    const g = this.g;
+    if (ent.st === 's'){
+      g.save();
+      g.fillStyle = '#d4a24a';
+      g.beginPath();
+      g.arc(top[0], top[1] - 26, 7, 0, PI2);
+      g.fill();
+      g.fillStyle = '#a8231b';
+      g.beginPath();
+      g.arc(top[0], top[1] - 26, 3.5, 0, PI2);
+      g.fill();
+      g.restore();
+    } else if (ent.st === 't' && ATK[ent.at]?.pe){
+      const c = COL[ent.at] || '220,70,60';
+      g.save();
+      g.fillStyle = `rgb(${c})`;
+      g.font = 'bold 20px Georgia';
+      g.textAlign = 'center';
+      g.fillText('危', top[0], top[1] - 20);
+      g.restore();
+    }
+  }
+
+  /* Enemy posture bar above head */
+  drawBars(ent, cam, top){
+    const g = this.g;
+    if (ent.po <= 0) return;
+    const w = 48;
+    const x = top[0] - w / 2;
+    const y = top[1] - 10;
+    g.fillStyle = 'rgba(0,0,0,0.6)';
+    g.fillRect(x, y, w, 4);
+    g.fillStyle = ent.st === 's' ? '#d4a24a' : '#e8d9a0';
+    g.fillRect(x, y, w * Math.min(1, ent.po / 100), 4);
+  }
+
+  /* Screen-space mist and falling leaves */
+  drawAtmosphere(world){
+    const g = this.g;
+    const mist = g.createLinearGradient(0, this.h * 0.55, 0, this.h);
+    mist.addColorStop(0, 'rgba(20, 15, 12, 0)');
+    mist.addColorStop(1, 'rgba(32, 22, 18, 0.28)');
+    g.fillStyle = mist;
+    g.fillRect(0, this.h * 0.55, this.w, this.h * 0.45);
+    if (!world.leaves) return;
+    world.leaves.forEach(l => {
+      g.save();
+      g.translate(l.x, l.y);
+      g.rotate(l.r);
+      g.fillStyle = l.c;
+      g.globalAlpha = 0.72;
+      g.beginPath();
+      g.ellipse(0, 0, l.s, l.s * 0.5, 0, 0, PI2);
+      g.fill();
+      g.restore();
+    });
   }
 
   /* ------------------------------------------------------------------ */
@@ -518,8 +572,15 @@ export class Renderer {
     });
     g.fillStyle = '#a3281c';
     g.beginPath();
-    g.ellipse(cx + P.x * sc, cy + P.y * sc, 3.2, 0, PI2);
+    g.arc(cx + P.x * sc, cy + P.y * sc, 3.2, 0, PI2);
     g.fill();
+    world.enemies.forEach(e => {
+      if (e.dead) return;
+      g.fillStyle = e.k === 'boss' ? '#e2a63c' : '#d8cfbf';
+      g.beginPath();
+      g.arc(cx + e.x * sc, cy + e.y * sc, e.k === 'boss' ? 3.8 : 2.4, 0, PI2);
+      g.fill();
+    });
     g.restore();
     g.strokeStyle = '#d4a24a';
     g.lineWidth = 2;
@@ -591,7 +652,7 @@ export class Renderer {
     this.setTexts(world.texts);
     this.setDamageNumbers(world.damageNumbers);
 
-    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.setTransform(this.dpr || 1, 0, 0, this.dpr || 1, 0, 0);
     g.fillStyle = '#0a0807';
     g.fillRect(0, 0, this.w, this.h);
 
@@ -607,8 +668,9 @@ export class Renderer {
     world.enemies.forEach(e => {
       if (e.st === 't') this.drawDecal(e);
     });
+    g.restore();
 
-    // painter's algorithm by screen Y
+    // painter's algorithm by screen Y (screen-space)
     const drawables = [];
     world.enemies.forEach(e => {
       if (e.dead) return;
@@ -630,7 +692,6 @@ export class Renderer {
     this.drawParticles(cam);
     this.drawDamageNumbers(cam);
     this.drawTexts(cam);
-    g.restore();
 
     // screen-space post process
     this.present(world);
@@ -655,7 +716,7 @@ export class Renderer {
   /* ------------------------------------------------------------------ */
   drawAttractor(t, cam){
     const g = this.g;
-    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.setTransform(this.dpr || 1, 0, 0, this.dpr || 1, 0, 0);
     g.fillStyle = '#0a0807';
     g.fillRect(0, 0, this.w, this.h);
     const sh = Math.sin(t * 0.0013) * 6;
@@ -664,10 +725,10 @@ export class Renderer {
     g.scale(cam.z, cam.z * cam.ky);
     g.translate(-cam.x, -cam.y);
     this.drawWorld();
-    const idle = (x, y, k, fa) => ({ x, y, fa, wa: fa, ph: t * 0.04, sc: k === 'boss' ? 1.3 : 1.0, lift: 0, st: 'i', jx: 0, k });
+    g.restore();
+    const idle = (x, y, k, fa) => ({ x, y, fa, wa: fa, ph: t * 0.04, sc: k === 'boss' ? 1.3 : 1.0, lift: 0, st: 'i', jx: 0, k, hp: 100, mhp: 100 });
     this.drawEntity(idle(-210, -70, 'foot', Math.PI), cam, false);
     this.drawEntity(idle(0, 60, 'player', Math.sin(t * 0.0007) * 0.5), cam, true);
-    g.restore();
     this.present({ shake: 0, flash: 0, lowHpTint: 0 });
   }
 

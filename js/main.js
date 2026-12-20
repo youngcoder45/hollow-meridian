@@ -16,30 +16,9 @@ export class Game {
     this.ctx = this.canvas.getContext('2d');
 
     this.assets = new Assets();
+    this.assets.makeWorld();
     this.renderer = new Renderer(this.canvas, this.assets);
     this.world = new World(this.canvas.clientWidth, this.canvas.clientHeight);
-    
-    // Load all assets before starting the game
-    this.loadAndStart();
-  }
-
-  async loadAndStart(){
-    try {
-      await this.assets.loadSprites();
-      console.log('All assets loaded successfully');
-      await this.renderer.loadSpriteAssets();
-      this.state = 'MENU';
-      this.bindUI();
-      this.last = performance.now();
-      requestAnimationFrame(t => this.loop(t));
-    } catch (error) {
-      console.warn('Failed to load all assets, using procedural fallback:', error);
-      this.state = 'MENU';
-      this.bindUI();
-      this.last = performance.now();
-      requestAnimationFrame(t => this.loop(t));
-    }
-  }
 
     this.state = 'MENU'; // MENU | PLAYING | (world handles GAMEOVER / VICTORY)
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -60,15 +39,31 @@ export class Game {
     loadSettings();
     this.bindUI();
 
-    // global pause toggle (only during active play)
+    // global pause toggle (only during active play) and R return after end
     window.addEventListener('keydown', e => {
       if ((e.code === 'Escape' || e.code === 'KeyP') && this.state === 'PLAYING' &&
           this.world.state === 'PLAYING'){
         if (!this.world.paused) this.togglePause();
         else this.closeSettings();
+      } else if (e.code === 'KeyR' &&
+          (this.world.state === 'GAMEOVER' || this.world.state === 'VICTORY')){
+        this.showMenu();
       }
     });
 
+    this.loadAndStart();
+  }
+
+  async loadAndStart(){
+    try {
+      await Promise.all([
+        this.assets.loadSprites(),
+        this.renderer.loadSpriteAssets()
+      ]);
+      console.log('All assets loaded successfully');
+    } catch (error) {
+      console.warn('Failed to load all assets, using procedural fallback:', error);
+    }
     this.last = performance.now();
     requestAnimationFrame(t => this.loop(t));
   }
@@ -179,7 +174,6 @@ export class Game {
   loop(now){
     const dt = (now - this.last) / 1000;
     this.last = now;
-    Input.update();
 
     if (this.state === 'MENU'){
       this.menuTime += dt * 60;
@@ -192,10 +186,12 @@ export class Game {
       this.renderer.draw(this.world, Input);
       this.updateHUD();
     } else {
+      this.world.dT = (this.world.dT || 0) + 1;
       this.renderer.draw(this.world, Input);
       this.updateHUD();
     }
 
+    Input.update();
     requestAnimationFrame(t => this.loop(t));
   }
 
