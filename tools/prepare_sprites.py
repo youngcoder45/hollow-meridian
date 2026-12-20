@@ -29,23 +29,44 @@ OUT = SRC / "sprites"
 #        output frame height, output frame width (None = proportional),
 #        pixel-art?)
 SHEETS = {
-    "hero_idle": ("hero.idle.png", 8, 336.0, 520, 1460, 320, None, False),
-    "hero_walk": ("hero_walk.png", 8, 336.0, 520, 1460, 320, None, False),
-    "villain_idle": ("villain_idle.png", 8, 336.0, 470, 1460, 320, None, False),
-    "villain_attack": ("villian_attack.png", 10, 268.8, 560, 1460, 320, None, False),
+    "hero_idle": ("hero.idle.png", 8, 336.0, 530, 1030, 320, None, False),
+    "hero_walk": ("hero_walk.png", 8, 336.0, 530, 1045, 320, None, False),
+    "villain_idle": ("villain_idle.png", 8, 336.0, 470, 1052, 320, None, False),
+    "villain_attack": ("villian_attack.png", 10, 268.8, 565, 960, 320, None, False),
     "revenant_attack": ("character_attack.png", 8, 100.0, 0, 100, 100, 100, True),
 }
 
+# A small star-shaped watermark sits at the same spot in the bottom-right of
+# every large source sheet (inside the last frame cell).  It is drawn as
+# semi-transparent white pixels, so it can be removed safely by alpha mask.
+WATERMARK = "large"
+
 # name: (source file, frame index, cell width, crop box (x0, y0, x1, y1), size)
 PORTRAITS = {
-    "portrait_hero": ("hero.idle.png", 0, 336.0, (18, 540, 318, 1060), 256),
-    "portrait_boss": ("villain_idle.png", 0, 336.0, (0, 486, 336, 1040), 256),
+    "portrait_hero": ("hero.idle.png", 0, 336.0, (18, 530, 320, 910), 256),
+    "portrait_boss": ("villain_idle.png", 0, 336.0, (0, 478, 336, 892), 256),
 }
+
+WATERMARK_RECT = (2520, 1344, 2634, 1456)
+
+
+def remove_watermark(im):
+    """Clear the faint star watermark in the bottom-right corner."""
+    px = im.load()
+    x0, y0, x1, y1 = WATERMARK_RECT
+    for x in range(x0, x1):
+        for y in range(y0, y1):
+            r, g, b, a = px[x, y]
+            if a and r >= 245 and g >= 245 and b >= 245:
+                px[x, y] = (0, 0, 0, 0)
+    return im
 
 
 def process_sheet(name, spec):
     src_name, frames, cell_w, y0, y1, out_h, out_w, pixel = spec
     im = Image.open(SRC / src_name).convert("RGBA")
+    if "watermark" not in name and src_name != "character_attack.png":
+        remove_watermark(im)
     crop_h = y1 - y0
     if out_w is None:
         out_w = round(cell_w * (out_h / crop_h))
@@ -71,6 +92,7 @@ def process_sheet(name, spec):
 def process_portrait(name, spec):
     src_name, frame, cell_w, box, size = spec
     im = Image.open(SRC / src_name).convert("RGBA")
+    remove_watermark(im)
     cell = im.crop((round(frame * cell_w), 0, round((frame + 1) * cell_w), im.height))
     crop = cell.crop(box)
     crop.thumbnail((size, size), Image.LANCZOS)
