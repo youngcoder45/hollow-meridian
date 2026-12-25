@@ -63,3 +63,15 @@ All characters use a horizontally mirrored base view. Up/down directional art is
 **Verdict.** Fix audio recovery and diagnostics, missed combat taps, and the documented sprite pipeline first. Use the tested release artifact and reliable boss progression as the base for the campaign in [future_plans.md](future_plans.md).
 
 **Not checked.** Physical speaker output, perceived loudness, the user's live Firefox profile and audio routing, a full unassisted playthrough, Safari, Chromium, mobile devices, screen-reader behavior, low-end hardware profiling, and live GitHub Actions, Pages, and branch settings. Archived prototypes were excluded from gameplay testing.
+
+## Remediation pass
+
+| Findings | Changes |
+| --- | --- |
+| 1, 6 | Sound status reflects mute, gain and AudioContext state. Sound and Test Sound retry the browser's audio unlock. Play has a clearer mix and distinct footsteps, enemy defeat, fire and pause cues. Title, play, pause and end screens control the music and ambience. |
+| 2, 8, 9, 19 | Combat presses wait for the simulation, including through hit-stop. Settings and Records use native modal focus. Binding collisions offer an explicit swap when both keys are available. The game accepts keyboard-only combat and aim, touch controls, and standard-mapped gamepads during play. |
+| 3–5, 11, 18 | The Pillow command rebuilds the complete sprite manifest from both art sources. Named load errors keep fallbacks visible. The removed Revenant preload never ships. Four enemies have distance-based gait strips, the Reaver keeps its own art across combat phases, and strike contact and boss attacks use distinct frames. The asset guide identifies each runtime file's source. |
+| 7, 10, 12, 15 | Accuracy counts successful actions once, including Shockwave and deathblows. Walk speed and animation track movement distance. Saved counters and grades are validated. The loop handles nine 60 Hz steps per render during a stall and avoids duplicate gameplay draws on high-refresh displays. Stalls longer than 150 ms still drop elapsed time. |
+| 13, 14, 16, 17 | Express returns 404 for missing assets. Firefox and Chromium run the release artifact and cover audio signal and recovery, remapping, low and high refresh rates, and scripted progression. Docs and PR checks share the packaging commands. The Pages job deploys the same artifact tested in CI. |
+
+Physical audio output, a connected controller, and slower physical hardware require separate testing. Animation still uses mirrored side views and shared poses for some reactions. Repository rules and the next Pages deployment are configured outside this checkout.

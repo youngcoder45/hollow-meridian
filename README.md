@@ -13,16 +13,16 @@ python3 -m http.server 8000
 
 Opening `index.html` directly with `file://` may be blocked by the browser's module rules. Use a local server instead.
 
-You need a keyboard and mouse. Touch controls are not implemented.
+Play with a keyboard and mouse, keyboard alone, on-screen touch controls, or a standard-mapped gamepad during a run. Use the title menu to start and select modes.
 
 ## Controls
 
 | Input | Action |
 | --- | --- |
 | W A S D | Move (screen-relative) |
-| Mouse | Aim facing and strikes |
-| Left click | Strike. On a staggered foe: Deathblow |
-| Right click | Tap to Deflect. Hold to Guard |
+| Mouse or arrow keys | Aim facing and strikes |
+| Left click / F | Strike. On a staggered foe: Deathblow |
+| Right click / E | Tap to Deflect. Hold to Guard |
 | Space | Dodge-step. Dodge **toward** a crimson thrust to Counter |
 | Shift | Hop over amber sweeps |
 | Q | Shockwave (costs 2 Spirit Emblems) |
@@ -42,7 +42,7 @@ Deflects must face the attacker. Holding Guard reduces normal damage but builds 
 
 - Four waves, five enemy archetypes and a two-phase boss (Matsuri, the Lantern Duelist).
 - Posture, perfect deflects, perilous tells, deathblows, Pierce-Counters, hop counters and Ember Return revives.
-- Animated sprite sheets for hero idle/walk, enemy idle/attack and the Lantern Revenant, with tinted variants for enemy types.
+- Distance-based player and enemy walk frames, bespoke combat poses, and visible contact frames for enemy strikes.
 - Painted autumn arena, tree and lantern props, particles, hit flash, screen shake, camera states and a dynamic Duel camera.
 - Ground telegraph decals that match the combat hitboxes, plus shape-and-colour perilous marks.
 - Boss phase-two fire hazards are visible and audible.
@@ -77,7 +77,7 @@ tests/smoke.mjs             Playwright Firefox smoke test
 
 Runtime sheets are compact WebP files in `assets/sprites/`. The four large PNG strips in `assets/` are source art only; the game does not download them.
 
-Regenerate the compact sheets and `js/sprite-manifest.js` after changing source art:
+Regenerate the compact sheets and `js/sprite-manifest.js` after changing source art. See the [asset guide](docs/assets-and-sprites.md) for every source file.
 
 ```bash
 python3 -m pip install -r requirements.txt
@@ -92,10 +92,14 @@ The renderer loads the sheets listed in `js/sprite-manifest.js` and animates fra
 node scripts/check.mjs          # JS syntax, DOM IDs, asset paths and manifest
 python3 scripts/check_assets.py # image dimensions and frame counts
 npm test                        # runs scripts/check.mjs
-npm run test:browser            # Playwright Firefox smoke test
+npm ci
+npx playwright install firefox chromium
+npm run package:site
+GAME_TEST_ROOT=dist npm run test:browser
+GAME_TEST_ROOT=dist npm run test:browser -- chromium
 ```
 
-`npm run test:browser` needs Playwright and its Firefox build. The CI workflow runs the static checks and the browser smoke test on pushes and pull requests.
+CI runs static checks and both browser suites on pushed and proposed changes. Its Pages job publishes the exact site artifact that passed the browser suites. See the [release checklist](CONTRIBUTING.md#releasing).
 
 ## Design reference
 
@@ -103,9 +107,9 @@ npm run test:browser            # Playwright Firefox smoke test
 
 ## Known limitations
 
-- The game is desktop-only and needs a keyboard and mouse.
-- Enemy art uses shared idle/attack sheets with tinted variants; hero attack, guard, dodge, hop, hurt and death poses use animation overlays and procedural fallback frames rather than separate source strips.
-- There is no save profile, progression system or online leaderboard.
+- Gamepads control active gameplay. The title, Settings and Records use the browser interface.
+- Art uses mirrored side-facing frames and procedural effects for several reactions and finishers.
+- Settings, tutorial completion and personal records are saved in your browser. Runs and records are local.
 
 ## License
 

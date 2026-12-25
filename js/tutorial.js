@@ -10,7 +10,7 @@ export const TUTORIAL_STEPS = [
     id: 'move',
     index: 1,
     title: 'Movement & Facing',
-    prompt: 'Move with WASD and sweep your mouse to aim your stance.',
+    prompt: 'Move with {move}. Aim with the mouse or arrow keys.',
     goal: 'Move across the courtyard',
     enemy: null
   },
@@ -18,7 +18,7 @@ export const TUTORIAL_STEPS = [
     id: 'strike',
     index: 2,
     title: 'Sword Strikes',
-    prompt: 'Press Left Click to slash. Strike the Ashen Footman twice.',
+    prompt: 'Use {strike} to slash. Strike the Ashen Footman twice.',
     goal: 'Land 2 sword hits (0/2)',
     enemy: 'foot',
     enemyMode: 'passive'
@@ -27,7 +27,7 @@ export const TUTORIAL_STEPS = [
     id: 'deflect',
     index: 3,
     title: 'Deflection',
-    prompt: 'Watch for the white outline flash, then tap Right Click just before impact.',
+    prompt: 'Watch for the white outline flash, then tap {guard} just before impact.',
     goal: 'Deflect 2 strikes (0/2)',
     enemy: 'foot',
     enemyMode: 'std_only'
@@ -45,7 +45,7 @@ export const TUTORIAL_STEPS = [
     id: 'dodge',
     index: 5,
     title: 'Dodge-Step',
-    prompt: 'Press Space to sidestep swiftly with brief invulnerability frames.',
+    prompt: 'Use {dodge} to sidestep swiftly with brief invulnerability frames.',
     goal: 'Perform 2 dodge-steps (0/2)',
     enemy: null
   },
@@ -53,7 +53,7 @@ export const TUTORIAL_STEPS = [
     id: 'counter',
     index: 6,
     title: 'Thrust Counter',
-    prompt: 'When a crimson arrow (▲) appears, dodge TOWARD the foe with Space to Pierce Counter.',
+    prompt: 'When a crimson arrow (▲) appears, dodge TOWARD the foe with {dodge} to Pierce Counter.',
     goal: 'Land 1 Pierce Counter',
     enemy: 'lance',
     enemyMode: 'thr_only'
@@ -62,7 +62,7 @@ export const TUTORIAL_STEPS = [
     id: 'hop',
     index: 7,
     title: 'Sweep Hop',
-    prompt: 'When an amber arc (⌒) fills around you, press Shift to hop over it.',
+    prompt: 'When an amber arc (⌒) fills around you, use {hop} to hop over it.',
     goal: 'Hop over 1 amber sweep',
     enemy: 'reav',
     enemyMode: 'swp_only'
@@ -71,7 +71,7 @@ export const TUTORIAL_STEPS = [
     id: 'deathblow',
     index: 8,
     title: 'Deathblow',
-    prompt: 'The foe is staggered (gold ring). Step close and Left Click for a Deathblow!',
+    prompt: 'The foe is staggered (gold ring). Step close and use {strike} for a Deathblow!',
     goal: 'Execute 1 Deathblow',
     enemy: 'foot',
     enemyMode: 'staggered'
@@ -80,8 +80,8 @@ export const TUTORIAL_STEPS = [
     id: 'shockwave',
     index: 9,
     title: 'Spirit Emblems & Shockwave',
-    prompt: 'You have 4 Spirit Emblems. Press Q to unleash a Shockwave (costs 2 emblems).',
-    goal: 'Unleash Q Shockwave',
+    prompt: 'You have 4 Spirit Emblems. Use {shock} to unleash a Shockwave (costs 2 emblems).',
+    goal: 'Unleash Shockwave',
     enemy: 'foot',
     enemyMode: 'passive'
   }

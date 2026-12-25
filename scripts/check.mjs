@@ -94,7 +94,7 @@ for (const item of missingAssets) errors.push(`Missing referenced asset: ${item}
 
 // 4. Every audio helper called from simulation/main must exist.
 const audioSrc = read('js/audio.js');
-const audioDefs = new Set([...audioSrc.matchAll(/^\s{2}([A-Za-z0-9_]+)\([^)]*\)\{/gm)].map(m => m[1]));
+const audioDefs = new Set([...audioSrc.matchAll(/^ {2}(?:async )?([A-Za-z0-9_]+)\([^)]*\)\{/gm)].map(m => m[1]));
 for (const rel of ['js/main.js', 'js/world.js']){
   const src = read(rel);
   for (const m of src.matchAll(/\baudio\.([A-Za-z0-9_]+)\(/g)){

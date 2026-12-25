@@ -23,6 +23,13 @@ function drawPolygon(g, sides, r, rot = 0){
   g.closePath();
 }
 
+const ENEMY_SPRITES = {
+  foot: ['footman', 112, 8],
+  lance: ['lancer', 114, 8],
+  reav: ['reaver_heavy', 118, 8],
+  boss: ['boss_matsuri', 120, 9]
+};
+
 export class Renderer {
   constructor(canvas, assets){
     this.g = canvas.getContext('2d');
@@ -356,7 +363,7 @@ export class Renderer {
       const posesMeta = SPRITE_SHEETS.hero_poses;
       const posesImg = this.assets.getSheet('hero_poses');
       if (posesImg && posesMeta) {
-        if (ent.stun > 0) {
+        if (ent.stun > 0 || ent.hp <= 0 || (ent.flash > 0 && ent.at <= 0)) {
           return { img: posesImg, meta: posesMeta, frame: 3, height: 108, footPad: 8 };
         }
         if (ent.hop > 0) {
@@ -370,12 +377,15 @@ export class Renderer {
         }
       }
 
-      if (ent.at > 0) {
+      if (ent.at > 0 || ent.finishFx > 0) {
         const atkMeta = SPRITE_SHEETS.hero_attack;
         const atkImg = this.assets.getSheet('hero_attack');
         if (atkImg && atkMeta) {
           const p = 1 - ent.at / (ent.atMax || 16);
-          const frame = Math.min(atkMeta.frames - 1, Math.floor(p * atkMeta.frames));
+          const frame = ent.finishFx > 0 ? 3
+            : ent.shock || ent.shockFx > 0 ? (ent.atPhase === 'startup' ? 1 : 4)
+            : ent.atPhase === 'active' ? 2
+            : Math.min(atkMeta.frames - 1, Math.floor(p * atkMeta.frames));
           // Slightly taller draw box so overhead raised katana keeps body height consistent
           return { img: atkImg, meta: atkMeta, frame, height: 118, footPad: 9 };
         }
@@ -385,8 +395,7 @@ export class Renderer {
       const meta = SPRITE_SHEETS[sheetName];
       const img = this.assets.getSheet(sheetName);
       if (!img || !meta) return null;
-      const speed = ent.moving ? 0.24 : 0.14;
-      const frame = Math.floor((ent.animT || ent.ph || 0) * speed) % meta.frames;
+      const frame = Math.floor(ent.moving ? ent.ph / 11 : (ent.animT || 0) * 0.14) % meta.frames;
       return { img, meta, frame, height: 108, footPad: 8 };
     }
 
@@ -401,56 +410,31 @@ export class Renderer {
       } else if (ent.st === 'r') {
         frame = Math.min(meta.frames - 1, 5);
       } else {
-        frame = Math.floor((ent.animT || ent.ph || 0) * 0.12) % 4;
+        frame = ent.dead || ent.flash > 0 ? 5 : Math.floor(ent.moving ? ent.walkDistance / 7 : (ent.animT || 0) * 0.12) % 4;
       }
       return { img, meta, frame, height: 108, footPad: 6 };
     }
 
-    // Ashen Footman — bespoke steel-grey ashigaru swordsman silhouette
-    if (ent.k === 'foot') {
-      const meta = SPRITE_SHEETS.footman;
-      const img = this.assets.getSheet('footman');
+    const sprite = ENEMY_SPRITES[ent.k];
+    if (sprite) {
+      const [name, height, footPad] = sprite;
+      const walking = ent.moving && (ent.st === 'a' || ent.st === 'p') && !ent.flash;
+      const sheet = walking ? name + '_walk' : name;
+      const img = this.assets.getSheet(sheet);
+      const meta = SPRITE_SHEETS[sheet];
       if (img && meta) {
         let frame = 0;
-        if (ent.st === 't') frame = 1;
-        else if (ent.st === 'r') frame = (ent.tm > 14 ? 2 : 3);
-        else if (ent.st === 's') frame = 3;
-        return { img, meta, frame, height: 112, footPad: 8 };
-      }
-    }
-
-    // Hook-Spear Lancer — bespoke crimson jingasa hat & long yari spear
-    if (ent.k === 'lance') {
-      const meta = SPRITE_SHEETS.lancer;
-      const img = this.assets.getSheet('lancer');
-      if (img && meta) {
-        let frame = 0;
-        if (ent.st === 't') frame = 1;
-        else if (ent.st === 'r') frame = (ent.tm > 18 ? 2 : 3);
-        else if (ent.st === 's') frame = 3;
-        return { img, meta, frame, height: 114, footPad: 8 };
-      }
-    }
-
-    // Matsuri, the Lantern Duelist — bespoke dark-gold cloak & glowing lantern
-    if (ent.k === 'boss') {
-      const meta = SPRITE_SHEETS.boss_matsuri;
-      const img = this.assets.getSheet('boss_matsuri');
-      if (img && meta) {
-        let frame = 0;
-        if (ent.st === 't') frame = 1;
-        else if (ent.st === 'r') frame = (ent.tm > 12 ? 2 : 0);
-        else if (ent.phase === 2 && Math.floor((ent.animT || 0) / 40) % 3 === 0) frame = 3;
-        return { img, meta, frame, height: 120, footPad: 9 };
-      }
-    }
-
-    // Hollow Reaver — hulking horned oni mask & heavy odachi on windup
-    if (ent.k === 'reav' && ent.st === 't') {
-      const meta = SPRITE_SHEETS.reaver_heavy;
-      const img = this.assets.getSheet('reaver_heavy');
-      if (img && meta) {
-        return { img, meta, frame: 0, height: 118, footPad: 8 };
+        if (walking) frame = Math.floor(ent.walkDistance / 6) % meta.frames;
+        else if (ent.st === 't') {
+          frame = ent.k === 'boss' && ent.at === 'swp' ? 4 : ent.k === 'boss' && ent.at === 'grab' ? 3 : 1;
+        } else if (ent.st === 'r' && ent.contact > 0) {
+          frame = ent.k === 'boss' && ent.lastAttack === 'grab' ? 5 : 2;
+        } else if (ent.dead || ent.st === 's' || ent.st === 'r' || ent.flash > 0) {
+          frame = ent.k === 'boss' ? 5 : 3;
+        } else if (ent.k === 'boss' && ent.phase === 2) {
+          frame = 3;
+        }
+        return { img, meta, frame, height, footPad };
       }
     }
 
@@ -592,15 +576,17 @@ export class Renderer {
       if (ent.flash > 0 && !SET.reducedFlash) g.globalAlpha *= 0.82;
       if (isPlayer && ent.dd > 0) g.globalAlpha *= 0.72;
       if (!isPlayer && ent.dead && ent.deathT > 0) {
-        g.rotate(fd * (1 - deathFade) * 0.45);
+        g.rotate(fd * (1 - deathFade) * 0.93);
+      } else if (isPlayer && ent.hp <= 0) {
+        g.rotate(fd * 0.65);
       } else if (isPlayer && ent.at > 0 && !SET.reducedMotion) {
         g.rotate(fd * 0.04 * Math.sin((1 - ent.at / (ent.atMax || 16)) * Math.PI));
       } else if (!isPlayer && ent.st === 's' && !SET.reducedMotion) {
         g.translate(Math.sin(this.time * 0.8) * 1.6, 0);
-      } else if (!isPlayer && (ent.k === 'foot' || ent.k === 'lance' || ent.k === 'boss') && !SET.reducedMotion) {
+      } else if (!isPlayer && ENEMY_SPRITES[ent.k] && !SET.reducedMotion) {
         // Gentle stride bob when moving / breathing squash when idle
         if (ent.moving && ent.st !== 't' && ent.st !== 'r') {
-          g.translate(0, -Math.abs(Math.sin((ent.animT || 0) * 0.22)) * 4 * z);
+          g.translate(0, -Math.abs(Math.sin((ent.walkDistance || 0) * 0.17)) * 4 * z);
         } else if (ent.st === 'i' || ent.st === 'p') {
           const breathe = 1 + Math.sin((ent.animT || 0) * 0.08) * 0.014;
           g.scale(1, breathe);

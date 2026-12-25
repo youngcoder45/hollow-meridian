@@ -78,3 +78,7 @@ The HUD tracks live score, a persistent best score (`hm_best_score`), and a comb
 | Kill — Matsuri (Boss) | `1500` | Yes |
 | Wave Cleared | `400` | No |
 | Victory Bonus | `500` | No |
+
+## End-of-run accuracy
+
+Each sword swing or Shockwave that reaches its active step counts as one attempt. Hitting one or more foes counts as one successful attempt. A sword hit that lands a deathblow also counts. Cancelling a windup before the active step consumes no attempt.

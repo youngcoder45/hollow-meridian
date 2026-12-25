@@ -18,8 +18,11 @@ Run from the project root:
     python3 tools/prepare_sprites.py
 """
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from PIL import Image
+
+from slice_generated_sprites import slice_generated
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "assets"
@@ -33,7 +36,7 @@ SHEETS = {
     "hero_walk": ("hero_walk.png", 8, 336.0, 530, 1045, 320, None, False),
     "villain_idle": ("villain_idle.png", 8, 336.0, 470, 1052, 320, None, False),
     "villain_attack": ("villian_attack.png", 10, 268.8, 565, 960, 320, None, False),
-    "revenant_attack": ("character_attack.png", 8, 100.0, 0, 100, 100, 100, True),
+    "revenant_attack": ("sprites/character_attack.png", 8, 100.0, 0, 100, 100, 100, True),
 }
 
 # A small star-shaped watermark sits at the same spot in the bottom-right of
@@ -62,10 +65,10 @@ def remove_watermark(im):
     return im
 
 
-def process_sheet(name, spec):
+def process_sheet(name, spec, output):
     src_name, frames, cell_w, y0, y1, out_h, out_w, pixel = spec
     im = Image.open(SRC / src_name).convert("RGBA")
-    if "watermark" not in name and src_name != "character_attack.png":
+    if "watermark" not in name and name != "revenant_attack":
         remove_watermark(im)
     crop_h = y1 - y0
     if out_w is None:
@@ -79,7 +82,7 @@ def process_sheet(name, spec):
             resample = Image.NEAREST if pixel else Image.LANCZOS
             cell = cell.resize((out_w, out_h), resample)
         strip.alpha_composite(cell, (i * out_w, 0))
-    target = OUT / f"{name}.webp"
+    target = output / f"{name}.webp"
     if pixel:
         strip.save(target, "WEBP", lossless=True, method=6)
     else:
@@ -89,7 +92,7 @@ def process_sheet(name, spec):
     return {"frames": frames, "fw": out_w, "fh": out_h, "pixel": pixel}
 
 
-def process_portrait(name, spec):
+def process_portrait(name, spec, output):
     src_name, frame, cell_w, box, size = spec
     im = Image.open(SRC / src_name).convert("RGBA")
     remove_watermark(im)
@@ -98,12 +101,12 @@ def process_portrait(name, spec):
     crop.thumbnail((size, size), Image.LANCZOS)
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     canvas.alpha_composite(crop, ((size - crop.width) // 2, (size - crop.height) // 2))
-    target = OUT / f"{name}.webp"
+    target = output / f"{name}.webp"
     canvas.save(target, "WEBP", quality=90, method=6)
     print(f"{name}: {target.name} ({target.stat().st_size / 1024:.1f} KB)")
 
 
-def write_manifest(meta):
+def write_manifest(meta, output):
     lines = [
         "/**",
         " * Hollow Meridian — sprite sheet manifest.",
@@ -125,20 +128,21 @@ def write_manifest(meta):
         "};",
         "",
     ]
-    (ROOT / "js" / "sprite-manifest.js").write_text("\n".join(lines), encoding="utf-8")
+    (output / "sprite-manifest.js").write_text("\n".join(lines), encoding="utf-8")
 
 
 def main():
-    OUT.mkdir(parents=True, exist_ok=True)
-    meta = {}
-    for name in ("hero_idle", "hero_walk", "villain_idle"):
-        meta[name] = process_sheet(name, SHEETS[name])
-    for name, spec in SHEETS.items():
-        if name not in meta:
-            meta[name] = process_sheet(name, spec)
-    for name, spec in PORTRAITS.items():
-        process_portrait(name, spec)
-    write_manifest(meta)
+    with TemporaryDirectory(prefix=".sprite-build-", dir=ROOT) as directory:
+        output = Path(directory)
+        meta = {name: process_sheet(name, spec, output) for name, spec in SHEETS.items()}
+        meta.update(slice_generated(output))
+        for name, spec in PORTRAITS.items():
+            process_portrait(name, spec, output)
+        write_manifest(meta, output)
+        OUT.mkdir(parents=True, exist_ok=True)
+        for sheet in output.glob("*.webp"):
+            sheet.replace(OUT / sheet.name)
+        (output / "sprite-manifest.js").replace(ROOT / "js" / "sprite-manifest.js")
     print("Wrote js/sprite-manifest.js")
 
 

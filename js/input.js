@@ -3,7 +3,7 @@
  * Tracks keyboard, mouse position and mouse buttons with edge detection,
  * focus-loss clearing so keys never stick, and remappable action bindings.
  */
-import { SET } from './settings.js';
+import { bindingGroup, SET } from './settings.js';
 
 const GAME_PREVENT_KEYS = new Set([
   'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'
@@ -44,11 +44,15 @@ function isTypingTarget(e){
 
 export const Input = {
   keys: {},
-  prev: {},
+  keyPresses: new Set(),
   mx: 0,
   my: 0,
   mouseDown: { 0: false, 1: false, 2: false },
-  prevMouse: { 0: false, 1: false, 2: false },
+  mousePresses: new Set(),
+  mouseAim: true,
+  touchActions: new Set(),
+  padActions: new Set(),
+  virtualPresses: new Set(),
   _captureCb: null,
 
   captureNextKey(cb){
@@ -60,16 +64,23 @@ export const Input = {
   },
 
   handleKey(e, down){
-    if (this._captureCb && down) {
+    if (this._captureCb && down && !e.repeat) {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       const cb = this._captureCb;
       this._captureCb = null;
       cb(e.code === 'Escape' ? null : e.code);
       return;
     }
-    if (GAME_PREVENT_KEYS.has(e.code) && !isTypingTarget(e)) {
+    const onControl = isTypingTarget(e) || (e.target?.tagName === 'BUTTON' && e.code === 'Space');
+    if (GAME_PREVENT_KEYS.has(e.code) && !onControl) {
       e.preventDefault();
+    }
+    if (down && (onControl || e.repeat)) return;
+    const code = bindingGroup(e.code);
+    if (down && !this.keys[e.code] &&
+        !Object.keys(this.keys).some(held => this.keys[held] && bindingGroup(held) === code)) {
+      this.keyPresses.add(code);
     }
     this.keys[e.code] = down;
   },
@@ -77,69 +88,97 @@ export const Input = {
   handleMouseMove(rect, clientX, clientY){
     this.mx = clientX - rect.left;
     this.my = clientY - rect.top;
+    this.mouseAim = true;
   },
 
   handleMouseBtn(button, down){
+    if (down && !this.mouseDown[button]) this.mousePresses.add(button);
     this.mouseDown[button] = down;
   },
 
   clearAll(){
     this.keys = {};
-    this.prev = {};
     this.mouseDown = { 0: false, 1: false, 2: false };
-    this.prevMouse = { 0: false, 1: false, 2: false };
+    this.touchActions.clear();
+    this.update();
   },
 
   update(){
-    this.prev = Object.assign({}, this.keys);
-    this.prevMouse = Object.assign({}, this.mouseDown);
+    this.keyPresses.clear();
+    this.mousePresses.clear();
+    this.virtualPresses.clear();
   },
 
   down(code){ return !!this.keys[code]; },
-  pressed(code){ return !!this.keys[code] && !this.prev[code]; },
-  released(code){ return !this.keys[code] && !!this.prev[code]; },
+  pressed(code){ return this.keyPresses.has(code); },
 
-  _actionCodes(action){
-    const bound = (SET.bindings && SET.bindings[action]) || '';
-    if (!bound) return [];
-    if (bound === 'ShiftLeft' || bound === 'ShiftRight') return ['ShiftLeft', 'ShiftRight'];
-    if (bound === 'ControlLeft' || bound === 'ControlRight') return ['ControlLeft', 'ControlRight'];
-    return [bound];
+  setTouchAction(action, down){
+    if (down) {
+      if (!this.touchActions.has(action)) this.virtualPresses.add(action);
+      this.touchActions.add(action);
+    } else {
+      this.touchActions.delete(action);
+    }
   },
 
   actionDown(action){
-    const codes = this._actionCodes(action);
-    for (let i = 0; i < codes.length; i++) if (this.keys[codes[i]]) return true;
-    return false;
+    if (this.touchActions.has(action) || this.padActions.has(action)) return true;
+    const code = bindingGroup(SET.bindings[action]);
+    if (this.down(code)) return true;
+    return (code === 'ShiftLeft' && this.down('ShiftRight')) || (code === 'ControlLeft' && this.down('ControlRight'));
   },
 
   actionPressed(action){
-    const codes = this._actionCodes(action);
-    for (let i = 0; i < codes.length; i++) {
-      const c = codes[i];
-      if (this.keys[c] && !this.prev[c]) return true;
-    }
-    return false;
+    return this.pressed(bindingGroup(SET.bindings[action])) || this.virtualPresses.has(action);
   },
 
-  actionReleased(action){
-    const codes = this._actionCodes(action);
-    for (let i = 0; i < codes.length; i++) {
-      const c = codes[i];
-      if (!this.keys[c] && this.prev[c]) return true;
+  pollGamepad(){
+    const pad = Array.from(navigator.getGamepads?.() || []).find(gamepad => gamepad?.mapping === 'standard');
+    const actions = new Set();
+    if (pad) {
+      const pressed = index => pad.buttons[index]?.pressed;
+      for (const [action, button, axis] of [
+        ['left', 14, -pad.axes[0]], ['right', 15, pad.axes[0]],
+        ['up', 12, -pad.axes[1]], ['down', 13, pad.axes[1]],
+        ['dodge', 0, 0], ['hop', 1, 0], ['strike', 2, 0], ['shock', 3, 0],
+        ['guard', 4, 0], ['pause', 9, 0]
+      ]) {
+        if (pressed(button) || axis > 0.35) actions.add(action);
+      }
     }
-    return false;
+    for (const action of actions) if (!this.padActions.has(action)) this.virtualPresses.add(action);
+    this.padActions = actions;
+    this.padAim = pad && Math.hypot(pad.axes[2], pad.axes[3]) > 0.35
+      ? Math.atan2(pad.axes[3], pad.axes[2]) : undefined;
+  },
+
+  aim(){
+    if (this.padAim !== undefined) {
+      this.mouseAim = false;
+      return this.padAim;
+    }
+    const active = code => !Object.values(SET.bindings).includes(code) && (this.down(code) || this.pressed(code));
+    const x = Number(active('ArrowRight')) - Number(active('ArrowLeft'));
+    const y = Number(active('ArrowDown')) - Number(active('ArrowUp'));
+    if (x || y) {
+      this.mouseAim = false;
+      return Math.atan2(y, x);
+    }
   },
 
   btnDown(b){ return !!this.mouseDown[b]; },
-  btnPressed(b){ return !!this.mouseDown[b] && !this.prevMouse[b]; },
-  btnReleased(b){ return !this.mouseDown[b] && !!this.prevMouse[b]; }
+  btnPressed(b){ return this.mousePresses.has(b); }
 };
 
 if (typeof window !== 'undefined') {
   window.addEventListener('keydown', e => Input.handleKey(e, true), { passive: false });
   window.addEventListener('keyup', e => Input.handleKey(e, false));
-  window.addEventListener('mousedown', e => Input.handleMouseBtn(e.button, true), { passive: false });
+  window.addEventListener('mousedown', e => {
+    if (e.target.id === 'game') {
+      e.target.focus();
+      Input.handleMouseBtn(e.button, true);
+    }
+  }, { passive: false });
   window.addEventListener('mouseup', e => Input.handleMouseBtn(e.button, false));
   window.addEventListener('contextmenu', e => e.preventDefault());
   window.addEventListener('blur', () => Input.clearAll());

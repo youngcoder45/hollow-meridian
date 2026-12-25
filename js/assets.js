@@ -12,7 +12,7 @@
  * If any sprite image fails to load the game keeps running with the
  * procedural fallback figures in render.js.
  */
-import { SPRITE_SHEETS, ANIMATED_ASSETS } from './sprite-manifest.js';
+import { SPRITE_SHEETS, PORTRAITS } from './sprite-manifest.js';
 
 const PI2 = Math.PI * 2;
 
@@ -36,7 +36,7 @@ export class Assets {
     this.trees = [];            // baked maple tree canvases
     this.raw = {};              // loaded sprite sheet images by name
     this.tinted = {};           // recoloured sheet canvases
-    this.animatedRevenant = null;
+    this.failedAssets = [];
     this.loaded = false;
     this.spritesReady = false;
     this.tintCfg = TINTS;
@@ -45,45 +45,32 @@ export class Assets {
   /* ------------------------------------------------------------------ */
   /* Loading                                                             */
   /* ------------------------------------------------------------------ */
-  async load(onProgress){
+  async load(){
     this.makeWorld();
     this.makeTrees();
     this.makeProps();
 
-    const jobs = [];
-    for (const name of Object.keys(SPRITE_SHEETS)) {
-      jobs.push(this.loadImage(name, SPRITE_SHEETS[name].url));
-    }
-    jobs.push(this.loadAnimated());
-
-    let done = 0;
-    const tick = () => {
-      done++;
-      if (onProgress) onProgress(done / jobs.length);
-    };
-    await Promise.all(jobs.map(p => p.then(tick, tick)));
-
-    this.spritesReady = Object.keys(this.raw).length > 0;
-    if (this.spritesReady) this.bakeTints();
+    const jobs = Object.entries(SPRITE_SHEETS).map(async ([name, { url, frames, fw, fh }]) => {
+      this.raw[name] = await this.loadImage(url, frames * fw, fh);
+    });
+    for (const url of Object.values(PORTRAITS)) jobs.push(this.loadImage(url, 256, 256));
+    const results = await Promise.allSettled(jobs);
+    this.failedAssets = results.filter(result => result.status === 'rejected').map(result => result.reason.message);
+    this.spritesReady = this.failedAssets.length === 0;
+    this.bakeTints();
     this.loaded = true;
     return this.spritesReady;
   }
 
-  loadImage(name, url){
+  loadImage(url, width, height){
     return new Promise((resolve, reject) => {
       const img = new Image();
-      img.onload = () => { this.raw[name] = img; resolve(img); };
+      img.onload = () => {
+        if (img.naturalWidth === width && img.naturalHeight === height) resolve(img);
+        else reject(new Error(`Unexpected dimensions for ${url} (expected ${width} × ${height})`));
+      };
       img.onerror = () => reject(new Error('Failed to load ' + url));
       img.src = url;
-    });
-  }
-
-  loadAnimated(){
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => { this.animatedRevenant = img; resolve(img); };
-      img.onerror = () => reject(new Error('Failed to load animated sprite'));
-      img.src = ANIMATED_ASSETS.revenant;
     });
   }
 

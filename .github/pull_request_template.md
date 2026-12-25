@@ -10,7 +10,8 @@ Explain the problem or issue this fixes.
 
 - [ ] `node scripts/check.mjs`
 - [ ] `python3 scripts/check_assets.py`
-- [ ] Tested in Firefox (or explain why not)
+- [ ] Packaged site smoke-tested in Firefox and Chromium
+- [ ] Gameplay or visual changes checked on the affected input devices
 
 ## Screenshots or notes
 

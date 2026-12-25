@@ -53,7 +53,16 @@ export function loadRecords(){
     totalDeathblows: 0
   };
   const sv = safeGet(KEY_REC, null);
-  return sv && typeof sv === 'object' ? { ...def, ...sv } : def;
+  if (!sv || typeof sv !== 'object') return def;
+  for (const field of Object.keys(def)) {
+    if (field === 'bestGrade') {
+      if (typeof sv[field] === 'string' && Object.hasOwn(GRADE_RANK, sv[field])) def[field] = sv[field];
+    } else if (typeof sv[field] === 'number' || typeof sv[field] === 'string') {
+      const count = Number(sv[field]);
+      if (Number.isSafeInteger(count) && count >= 0) def[field] = count;
+    }
+  }
+  return def;
 }
 
 export function isTutorialDone(){

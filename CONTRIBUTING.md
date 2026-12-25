@@ -15,9 +15,11 @@ Thanks for helping improve the game.
 3. Run the browser smoke test if you have Playwright installed:
 
    ```bash
-   npm install
-   npx playwright install firefox
-   npm run test:browser
+   npm ci
+   npx playwright install firefox chromium
+   npm run package:site
+   GAME_TEST_ROOT=dist npm run test:browser
+   GAME_TEST_ROOT=dist npm run test:browser -- chromium
    ```
 
 4. Keep the change focused. Update `README.md` or `audit.md` when behavior changes.
@@ -34,3 +36,7 @@ Thanks for helping improve the game.
 ## Reporting bugs
 
 Open an issue with the bug report template. Include the browser version, steps to reproduce and any console errors. Never include private data or security details in a public issue.
+
+## Releasing
+
+Use `npm ci` and run the checks in the [Getting Started guide](docs/getting-started.md#verify-a-release-locally). The Pages workflow tests the package before uploading it. The repository's Pages source must be set to GitHub Actions. Require the **Static checks** and **Browser smoke tests on Pages artifact** jobs for merges to `main` if you administer repository rules. Confirm the deployed page loads before marking a release ready.

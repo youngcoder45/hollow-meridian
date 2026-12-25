@@ -28,7 +28,7 @@ jobs:
         run: python3 scripts/check_assets.py
 
   browser:
-    name: Firefox smoke test
+    name: Browser smoke tests on Pages artifact
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,10 +37,20 @@ jobs:
           node-version: 22
       - name: Install Playwright
         run: |
-          npm install
-          npx playwright install --with-deps firefox
-      - name: Run browser smoke test
-        run: npm run test:browser
+          npm ci
+          npx playwright install --with-deps firefox chromium
+      - name: Package site
+        run: npm run package:site
+      - name: Test the packaged site in Firefox and Chromium
+        env:
+          GAME_TEST_ROOT: dist
+        run: |
+          npm run test:browser
+          npm run test:browser -- chromium
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: dist
 
   deploy:
     name: Deploy to GitHub Pages
@@ -54,16 +64,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Build static site
-        run: |
-          mkdir -p dist/assets
-          cp index.html dist/
-          cp -r css js dist/
-          cp -r assets/sprites dist/assets/
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
       - id: deployment
         uses: actions/deploy-pages@v4

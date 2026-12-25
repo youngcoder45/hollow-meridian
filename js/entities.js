@@ -119,6 +119,7 @@ export class Player {
     this.moveDustT = 0;          // footstep dust throttle
     this.moving = false;
     this.revFx = 0;              // ember-return visual
+    this.finishFx = 0;           // deathblow follow-through
   }
 }
 
@@ -159,6 +160,8 @@ export class Enemy {
     this.cd = 55 + Math.random() * 50;
     this.ph = Math.random() * 100;
     this.animT = Math.random() * 100;
+    this.walkDistance = 0;
+    this.contact = 0;
     this.pips = kind === 'boss' ? 2 : 1;
     this.dead = false;
     this.deathT = 0;             // fade-out death animation frames remaining

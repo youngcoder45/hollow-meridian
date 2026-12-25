@@ -35,7 +35,7 @@ Hollow Meridian is a dependency-free frontend game built with native ES modules,
 2. **Each frame inside `loop(now)`:**
    - In `MENU`: drifts `menuCam` and calls `renderer.drawAttractor(...)`.
    - In `PLAYING` / end state: runs `world.update(Input, Audio)` in fixed 60 Hz steps, then draws the world and updates the HUD once per animation frame.
-   - Calls `Input.update()` after each simulation step, or once per menu frame, so a press is available to the next simulation step and gets counted once.
+   - Buffers press edges until a simulation step reads them. Hit-stop preserves the edges for the first step after the freeze.
 3. **`js/world.js`** updates timers, hit-stop, player actions, enemies, separation, fire hazards, particles/text/damage numbers, wave transitions, Ember Return, scoring, and `Camera`.
 4. **`js/render.js`** renders in distinct passes:
    - **World-space pass:** painted arena (`assets.world`), fire hazards, and ground telegraph decals (`drawDecal`).
@@ -65,4 +65,4 @@ All audio is synthesized via the Web Audio API with no external audio files:
 
 ## Server (`server.js`)
 
-`server.js` creates an Express app serving static files from the project root with `dotfiles: 'ignore'` and `index: 'index.html'`, listening on `0.0.0.0` and `process.env.PORT || 3000`, with a wildcard fallback sending `index.html`.
+`server.js` serves the game entry, styles, modules and sprite directory. Unknown paths return 404. Use `GAME_ROOT=dist npm start` to serve the packaged site. The port defaults to 3000.

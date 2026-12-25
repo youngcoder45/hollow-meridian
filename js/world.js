@@ -358,6 +358,7 @@ export class World {
       this.spawnFlash(10);
       audio.death();
     }
+    audio.setScene?.('end');
     if (this.mode === 'standard') {
       const summary = {
         victory: endState === 'VICTORY',
@@ -509,10 +510,13 @@ export class World {
 
   updateHazards(P, audio){
     if (!this.hazards.length) return;
+    let ignited = false;
     for (const h of this.hazards) {
       h.t++;
       if (h.hurtCd > 0) h.hurtCd--;
       if (h.t === h.warn + 1) {
+        if (!ignited) audio.fireIgnite?.();
+        ignited = true;
         this.spawnSpark(h.x, h.y - 8, 14, '#ff9a4a', 5, 18, 1.6);
         this.screenShake(4);
       }
@@ -533,6 +537,7 @@ export class World {
             Math.hypot(P.x - h.x, P.y - h.y) < h.r) {
           h.hurtCd = 38;
           this.damagePlayer(7, 12, audio);
+          audio.fireBurn?.();
           this.spawnText(P.x, P.y - 66, 'Scorched', '#ffad5a', 44);
         }
       }
@@ -593,6 +598,7 @@ export class World {
       this.spawnText(e.x, e.y - 80, 'Lantern Flickers', '#8ff2e6', 88);
       this.spawnSpark(e.x, e.y - 34, 26, '#8ff2e6', 6, 24, 1.8);
       this.screenShake(6);
+      audio?.enemyDeath?.();
       return;
     }
     e.dead = true;
@@ -606,6 +612,8 @@ export class World {
       this.spawnText(e.x, e.y - 122, 'SHINOBI EXECUTION', '#ffe28a', 96);
       this.spawnSpark(e.x, e.y - 34, 48, '#ffd27a', 9, 32, 2.2);
       if (audio) audio.bossFall && audio.bossFall();
+    } else {
+      audio?.enemyDeath?.();
     }
   }
 
@@ -702,6 +710,7 @@ export class World {
   playerStrike(P, audio){
     const shock = P.shock;
     P.shock = false;
+    this.S.swings++;
 
     if (shock) {
       P.shockFx = 26;
@@ -725,7 +734,6 @@ export class World {
         e.flash = 6;
         e.staggerKick = 6;
         e.staggerAng = Math.atan2(dy, dx);
-        this.S.hits += 1;
         this.addScore(40, 'Shockwave', true);
         this.dn(e.x, e.y - 6, 6, 0);
         this.spawnSpark(e.x, e.y - 24, 10, '#ffe7b0', 5, 16, 1.6);
@@ -736,22 +744,28 @@ export class World {
         }
         this.checkStagger(e, audio);
       });
-      if (hitAny) this.screenShake(10);
+      if (hitAny) {
+        this.S.hits++;
+        this.screenShake(10);
+      }
       return;
     }
 
     const hb = playerHitbox(P);
+    let hitAny = false;
     this.enemies.slice().forEach(e => {
       if (e.dead || e.st === AI_STATE.DEATH) return;
       if (P.hitIds.has(e.id)) return; // guarantee max 1 hit per swing per enemy
       if (!pointInArc(e.x, e.y, hb)) return;
       P.hitIds.add(e.id);
+      hitAny = true;
 
       const hitAng = Math.atan2(e.y - P.y, e.x - P.x);
 
       // ---- Deathblow on a staggered foe ----
       if (e.st === AI_STATE.STAGGER) {
         this.S.db++;
+        P.finishFx = 10;
         this.addScore(300, 'Deathblow', true);
         e.pips--;
         const isFinalBossKill = e.k === 'boss' && e.pips <= 0;
@@ -784,7 +798,6 @@ export class World {
       e.flash = 6;
       e.staggerKick = e.k === 'reav' ? 3 : 5.5;
       e.staggerAng = hitAng;
-      this.S.hits += 1;
       this.addScore(25, 'Strike', true);
       this.dn(e.x, e.y - 8, 8, 0);
       addPosture(e, e.k === 'boss' ? 10 : 13);
@@ -804,6 +817,7 @@ export class World {
       }
       this.checkStagger(e, audio);
     });
+    if (hitAny) this.S.hits++;
     this.checkBossPhase(audio);
   }
 
@@ -817,6 +831,7 @@ export class World {
     e.st = AI_STATE.RECOVERY;
     e.tm = Math.max(atkInfo.rec || 28, e.rec || 28);
     e.lastAttack = e.at;
+    e.contact = 6;
     e.wa = e.lk;
     this.spawnSpark(
       e.x + Math.cos(e.lk) * 46, e.y + Math.sin(e.lk) * 46,
@@ -961,6 +976,7 @@ export class World {
   }
 
   updateEnemy(e, P, audio){
+    if (e.contact > 0) e.contact--;
     if (e.dead) {
       if (e.deathT > 0) e.deathT--;
       if (e.reviveT > 0) {
@@ -1174,7 +1190,7 @@ export class World {
       return;
     }
 
-    if (this.hitstop > 0) { this.hitstop--; return; }
+    if (this.hitstop > 0) { this.hitstop--; return false; }
 
     const P = this.player;
     const cam = this.camera;
@@ -1186,6 +1202,7 @@ export class World {
     if (this.subT > 0) this.subT--;
     if (P.flash > 0) P.flash--;
     if (P.revFx > 0) P.revFx--;
+    if (P.finishFx > 0) P.finishFx--;
     if (this.reviveFx > 0) this.reviveFx--;
     if (this.lastScoreT > 0) this.lastScoreT--;
     this.lowHpTint = P.hp < 30 ? Math.min(1, this.lowHpTint + 0.02) : Math.max(0, this.lowHpTint - 0.02);
@@ -1211,7 +1228,9 @@ export class World {
     // ---- mouse aim ----
     const wmx = cam.x + (input.mx - this.w / 2) / cam.z;
     const wmy = cam.y + (input.my - this.h / 2) / (cam.z * cam.ky);
-    P.fa = Math.atan2(wmy - P.y, wmx - P.x);
+    const keyboardAim = input.aim?.();
+    if (keyboardAim !== undefined) P.fa = keyboardAim;
+    else if (input.mouseAim !== false) P.fa = Math.atan2(wmy - P.y, wmx - P.x);
 
     // ---- remappable movement intent ----
     const mxv = (input.actionDown('right') ? 1 : 0) - (input.actionDown('left') ? 1 : 0);
@@ -1250,7 +1269,7 @@ export class World {
       }
 
       // deflect tap (hold to guard)
-      if (input.btnPressed(2)) {
+      if (input.btnPressed(2) || input.actionPressed('guard')) {
         if (P.defLock > 0) {
           this.spawnText(P.x, P.y - 64, 'Guard Jammed', '#b9ad97', 24);
         } else {
@@ -1269,7 +1288,7 @@ export class World {
           }
         }
       }
-      P.gd = input.btnDown(2) && P.defLock <= 0 ? 1 : 0;
+      P.gd = (input.btnDown(2) || input.actionDown('guard')) && P.defLock <= 0 ? 1 : 0;
 
       // Q — Spirit Shockwave (2 emblems)
       if (input.actionPressed('shock')) {
@@ -1277,8 +1296,8 @@ export class World {
       }
 
       // attack buffer + hold-to-repeat
-      if (input.btnPressed(0)) P.ab = 10;
-      if ((P.ab > 0 || input.btnDown(0)) && P.at <= 0 && P.atkCd <= 0 && P.dd <= 0 && !P.gd) {
+      if (input.btnPressed(0) || input.actionPressed('strike')) P.ab = 10;
+      if ((P.ab > 0 || input.btnDown(0) || input.actionDown('strike')) && P.at <= 0 && P.atkCd <= 0 && P.dd <= 0 && !P.gd) {
         P.at = SWING_TOTAL_FRAMES;
         P.atMax = SWING_TOTAL_FRAMES;
         P.atPhase = 'startup';
@@ -1308,10 +1327,11 @@ export class World {
           P.y += P.vy;
           if (ml) {
             P.moving = true;
-            P.ph += 0.3;
-            P.moveDustT++;
-            if (P.moveDustT >= 11) {
-              P.moveDustT = 0;
+            P.ph += spd;
+            P.moveDustT += spd;
+            if (P.moveDustT >= 24) {
+              P.moveDustT -= 24;
+              audio.footstep?.();
               this.spawnDust(P.x, P.y, -ix * 0.5, -iy * 0.5, 2);
             }
             if (this.mode === 'tutorial') this.tutorial.onEvent('move', spd, this, audio);
@@ -1335,7 +1355,6 @@ export class World {
           // Subtle directional lunge forward on strike
           P.x += Math.cos(P.fa) * 4.5;
           P.y += Math.sin(P.fa) * 4.5;
-          if (!P.shock) this.S.swings += 1;
           this.playerStrike(P, audio);
           P.atkCd = 7;
         } else {
@@ -1372,7 +1391,11 @@ export class World {
     if (pr > ARENA_R) { P.x *= ARENA_R / pr; P.y *= ARENA_R / pr; }
 
     // ---- enemies ----
-    this.enemies.forEach(e => this.updateEnemy(e, P, audio));
+    this.enemies.forEach(e => {
+      const { x, y } = e;
+      this.updateEnemy(e, P, audio);
+      if (e.moving) e.walkDistance += Math.hypot(e.x - x, e.y - y);
+    });
 
     // separation + bounds
     const list = this.enemies.filter(e => !e.dead);

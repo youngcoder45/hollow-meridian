@@ -22,35 +22,45 @@ export const Audio = {
   _musicTimer: null,
   _musicStep: 0,
   _bossIntensity: false,
+  scene: 'menu',
+  onStatus: null,
 
-  init(){
-    this.mute = !!SET.mute;
-    if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume();
-      this.syncGains();
-      return;
-    }
+  async init(){
     const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
+    if (!Ctx) return false;
     try {
-      this.ctx = new Ctx();
-      this.master = this.ctx.createGain();
-      this.sfxGain = this.ctx.createGain();
-      this.musicGain = this.ctx.createGain();
-      this.sfxGain.connect(this.master);
-      this.musicGain.connect(this.master);
-      this.master.connect(this.ctx.destination);
+      if (!this.ctx || this.ctx.state === 'closed') {
+        this.ctx = new Ctx();
+        try {
+          this.master = this.ctx.createGain();
+          this.sfxGain = this.ctx.createGain();
+          this.musicGain = this.ctx.createGain();
+          this.sfxGain.connect(this.master);
+          this.musicGain.connect(this.master);
+          this.master.connect(this.ctx.destination);
+          this.makeNoise();
+        } catch (error) {
+          this.ctx.close().catch(() => {});
+          this.ctx = null;
+          throw error;
+        }
+        this.ctx.addEventListener('statechange', () => {
+          this.syncScene();
+          this.onStatus?.();
+        });
+      }
       this.syncGains();
-      this.makeNoise();
-      if (this.ctx.state === 'suspended') this.ctx.resume();
-      this.startAmbience();
-      this.startMusic();
-    } catch (e) {
-      this.ctx = null;
+      if (this.ctx.state !== 'running') await this.ctx.resume();
+    } catch (error) {
+      console.warn('Could not start game audio:', error);
     }
+    this.syncScene();
+    this.onStatus?.();
+    return this.ctx?.state === 'running';
   },
 
   syncGains(){
+    this.mute = SET.mute;
     if (!this.ctx) return;
     const m = this.mute ? 0 : SET.vol;
     if (this.master) this.master.gain.value = m;
@@ -62,13 +72,20 @@ export const Audio = {
     this.mute = !!m;
     SET.mute = this.mute;
     this.syncGains();
-    if (this.mute) {
-      this.stopAmbience();
-      this.stopMusic();
-    } else {
-      this.startAmbience();
-      this.startMusic();
-    }
+    this.syncScene();
+  },
+
+  setScene(scene){
+    this.scene = scene;
+    this.syncScene();
+  },
+
+  syncScene(){
+    const active = !this.mute && this.ctx?.state === 'running';
+    if (active && (this.scene === 'game' || this.scene === 'menu')) this.startAmbience();
+    else this.stopAmbience();
+    if (active && this.scene === 'game') this.startMusic();
+    else this.stopMusic();
   },
 
   setVolume(v){
@@ -143,8 +160,8 @@ export const Audio = {
 
   // ---------- SFX ----------
   swing(){
-    this.tone(1500, 0, 0.06, 'triangle', 0.036, 780);
-    this.noise(0, 0.07, 3200, 0.028, 'highpass');
+    this.tone(1500, 0, 0.06, 'triangle', 0.072, 780);
+    this.noise(0, 0.07, 3200, 0.050, 'highpass');
   },
   hit(){
     this.tone(150, 0, 0.14, 'sine', 0.12, 70);
@@ -203,6 +220,12 @@ export const Audio = {
     }
   },
   dodge(){ this.tone(700, 0, 0.06, 'triangle', 0.035, 1150); this.noise(0, 0.07, 1800, 0.03, 'bandpass'); },
+  footstep(){ this.noise(0, 0.06, 650, 0.042, 'lowpass'); },
+  enemyDeath(){ this.tone(145, 0, 0.18, 'triangle', 0.085, 52); this.noise(0.03, 0.13, 420, 0.055); },
+  fireIgnite(){ this.noise(0, 0.23, 1150, 0.08, 'bandpass'); },
+  fireBurn(){ this.noise(0, 0.16, 1850, 0.07, 'bandpass'); },
+  pauseCue(paused){ this.tone(paused ? 480 : 350, 0, 0.12, 'triangle', 0.10, paused ? 350 : 480); },
+  testSound(){ this.tone(540, 0, 0.35, 'triangle', 0.24, 690, 0, SET.sfxVol > 0 ? 'sfx' : 'music'); },
   hop(){ this.tone(480, 0, 0.08, 'triangle', 0.05, 860); },
   hopLand(){ this.tone(150, 0, 0.08, 'sine', 0.05, 90); this.noise(0, 0.06, 500, 0.035, 'lowpass'); },
   shock(){ this.tone(90, 0, 0.4, 'sawtooth', 0.1, 44); this.noise(0, 0.3, 500, 0.1, 'lowpass'); },
@@ -263,7 +286,7 @@ export const Audio = {
       // Plucked koto / shamisen motif
       if (idx >= 0) {
         const f = SCALE[idx];
-        this.tone(f, 0, 0.34, 'triangle', boss ? 0.036 : 0.024, f * 0.996, (step % 2 ? 0.2 : -0.2), 'music');
+        this.tone(f, 0, 0.34, 'triangle', boss ? 0.070 : 0.052, f * 0.996, (step % 2 ? 0.2 : -0.2), 'music');
       }
 
       this._musicStep++;

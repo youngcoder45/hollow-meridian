@@ -10,8 +10,22 @@ export const DEFAULT_BINDINGS = {
   dodge: 'Space',
   hop: 'ShiftLeft',
   shock: 'KeyQ',
+  strike: 'KeyF',
+  guard: 'KeyE',
   pause: 'Escape'
 };
+
+export function bindingGroup(code){
+  if (code === 'ShiftRight') return 'ShiftLeft';
+  if (code === 'ControlRight') return 'ControlLeft';
+  return code;
+}
+
+export function canBind(action, code){
+  return typeof code === 'string' && /^[A-Za-z][A-Za-z0-9]*$/.test(code) &&
+    !['Tab', 'Enter', 'Unidentified', 'KeyR'].includes(code) &&
+    (!['Escape', 'KeyP'].includes(code) || action === 'pause');
+}
 
 export const DEFAULTS = {
   vol: 0.9,
@@ -63,10 +77,17 @@ export function loadSettings(){
       SET.bindings = { ...DEFAULT_BINDINGS };
       if (sv.bindings && typeof sv.bindings === 'object') {
         for (const k in DEFAULT_BINDINGS) {
-          if (typeof sv.bindings[k] === 'string' && sv.bindings[k].length > 0) {
+          if (canBind(k, sv.bindings[k])) {
             SET.bindings[k] = sv.bindings[k];
           }
         }
+        const used = new Set();
+        for (const action of Object.keys(DEFAULT_BINDINGS)) {
+          const code = bindingGroup(SET.bindings[action]);
+          if (used.has(code)) SET.bindings[action] = DEFAULT_BINDINGS[action];
+          used.add(bindingGroup(SET.bindings[action]));
+        }
+        if (used.size !== Object.keys(DEFAULT_BINDINGS).length) SET.bindings = { ...DEFAULT_BINDINGS };
       }
     }
   } catch (e) {

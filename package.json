@@ -11,6 +11,7 @@
     "build": "node --input-type=module -e \"import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; for (const f of ['server.js', ...fs.readdirSync('js').filter(x => x.endsWith('.js')).map(x => 'js/' + x)]) execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' });\"",
     "lint": "node --input-type=module -e \"import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; for (const f of ['server.js', ...fs.readdirSync('js').filter(x => x.endsWith('.js')).map(x => 'js/' + x)]) execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' });\"",
     "test": "node scripts/check.mjs",
+    "package:site": "node scripts/package.mjs",
     "test:browser": "node tests/smoke.mjs"
   },
   "dependencies": {

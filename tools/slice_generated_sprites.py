@@ -1,23 +1,21 @@
 #!/usr/bin/env python3
 """Slice newly generated 16-bit sprite sheets into transparent WebP strips.
-Uses ImageMagick (`convert`) for JPEG decoding & WebP encoding so no PIL
-dependency is required. Handles chroma-key removal of #FF00FF magenta with
+Uses Pillow for JPEG decoding & WebP encoding. Handles chroma-key removal of #FF00FF magenta with
 smooth anti-alias alpha feathering & magenta edge despill, uniform cell height
 (320px), and consistent feet-baseline alignment.
 """
-import subprocess
 from pathlib import Path
 from collections import deque
 
+from PIL import Image, ImageDraw, ImageChops
+
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "assets" / "images"
-OUT = ROOT / "assets" / "sprites"
 
 def load_rgb(path):
-    raw = subprocess.check_output(['convert', str(path), '-depth', '8', 'rgb:-'])
-    ident = subprocess.check_output(['identify', '-format', '%w %h', str(path)]).decode().strip()
-    w, h = map(int, ident.split())
-    return bytearray(raw), w, h
+    with Image.open(path) as image:
+        rgb = image.convert("RGB")
+    return rgb.tobytes(), rgb.width, rgb.height
 
 def key_alpha(r, g, b):
     """Returns (r, g, b, a) with clean magenta chroma-key & edge despill."""
@@ -53,7 +51,7 @@ def build_rgba(raw, w, h):
         out[di] = r; out[di+1] = g; out[di+2] = b; out[di+3] = a
     return out
 
-def crop_tight(rgba, w, h, box, keep_largest=False):
+def crop_tight(rgba, w, h, box, keep_largest=False, clip=None):
     """Extract box (x0,y0,x1,y1), optionally stripping tiny neighbor fragments."""
     x0, y0, x1, y1 = [max(0, int(v)) for v in box]
     x1 = min(w, x1); y1 = min(h, y1)
@@ -63,6 +61,11 @@ def crop_tight(rgba, w, h, box, keep_largest=False):
         src_row = ((y0 + y) * w + x0) * 4
         dst_row = y * cw * 4
         buf[dst_row:dst_row + cw * 4] = rgba[src_row:src_row + cw * 4]
+
+    if clip:
+        mask = Image.new("L", (cw, ch))
+        ImageDraw.Draw(mask).polygon([(x - x0, y - y0) for x, y in clip], fill=255)
+        buf[3::4] = ImageChops.multiply(Image.frombytes("L", (cw, ch), bytes(buf[3::4])), mask).tobytes()
 
     if keep_largest:
         # Remove small stray fragments from neighboring frames along borders
@@ -117,62 +120,45 @@ def crop_tight(rgba, w, h, box, keep_largest=False):
         trimmed[dr:dr + tw * 4] = buf[sr:sr + tw * 4]
     return trimmed, tw, th
 
-def save_strip_webp(out_name, frames_data, out_h=320, foot_pad=10, quality=90):
-    """Compose uniformly-sized cells aligned by feet baseline & horizontal center."""
-    # Scale every frame uniformly relative to the tallest frame in the strip
-    max_raw_h = max(fh for _, _, fh in frames_data)
-    target_char_h = out_h - foot_pad * 2
-    scale = target_char_h / max_raw_h
+def slice_generated(output):
+    """Write the generated character art and return its manifest entries."""
+    def save_strip_webp(name, frames, height=320, foot_pad=10, walk=False):
+        scale = (height - foot_pad * 2) / max(fh for _, _, fh in frames)
+        images = [
+            Image.frombytes("RGBA", (fw, fh), bytes(pixels)).resize(
+                (max(1, round(fw * scale)), max(1, round(fh * scale))),
+                Image.Resampling.NEAREST,
+            )
+            for pixels, fw, fh in frames
+        ]
+        width = max(image.width for image in images) + 32
+        strip = Image.new("RGBA", (width * len(images), height))
+        for index, image in enumerate(images):
+            strip.paste(image, (index * width + (width - image.width) // 2,
+                                height - foot_pad - image.height))
+        strip.save(output / f"{name}.webp", "WEBP", quality=90, method=6)
+        if walk:
+            # Offset the planted and lifted feet in opposite directions while keeping the torso intact.
+            stand = images[0]
+            split = round(stand.height * 0.76)
+            walk_strip = Image.new("RGBA", (width * 6, height))
+            for index, (stride, lift) in enumerate([(0, 0), (5, 5), (8, 2), (0, 0), (-5, 5), (-8, 2)]):
+                width0, height0 = stand.size
+                x = index * width + (width - width0) // 2
+                y = height - foot_pad - height0 - lift // 2
+                walk_strip.paste(stand.crop((0, 0, width0, split)), (x, y))
+                for row in range(split, height0):
+                    progress = (row - split) / max(1, height0 - split - 1)
+                    for left, right, step in [(0, width0 // 2, -1), (width0 // 2, width0, 1)]:
+                        walk_strip.paste(stand.crop((left, row, right, row + 1)),
+                                         (x + left + round(stride * progress * step), y + row))
+            walk_strip.save(output / f"{name}_walk.webp", "WEBP", quality=90, method=6)
+            results[f"{name}_walk"] = {"frames": 6, "fw": width, "fh": height, "pixel": True}
+        return {"frames": len(images), "fw": width, "fh": height, "pixel": True}
 
-    scaled = []
-    max_sw = 0
-    for buf, fw, fh in frames_data:
-        sw = max(1, round(fw * scale))
-        sh = max(1, round(fh * scale))
-        # Nearest-neighbor crisp resize via ImageMagick for pixel art!
-        p = subprocess.Popen(
-            ['convert', '-size', f'{fw}x{fh}', '-depth', '8', 'rgba:-',
-             '-filter', 'point', '-resize', f'{sw}x{sh}!', '-depth', '8', 'rgba:-'],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE
-        )
-        sbuf, _ = p.communicate(bytes(buf))
-        scaled.append((sbuf, sw, sh))
-        if sw > max_sw:
-            max_sw = sw
-
-    # Uniform cell width with clean side padding
-    cell_w = max_sw + 16
-    cell_h = out_h
-    n = len(scaled)
-    total_w = cell_w * n
-    canvas = bytearray(total_w * cell_h * 4)
-
-    for idx, (sbuf, sw, sh) in enumerate(scaled):
-        ox = idx * cell_w + (cell_w - sw) // 2
-        oy = cell_h - foot_pad - sh
-        if oy < 0: oy = 0
-        for y in range(sh):
-            if oy + y >= cell_h: continue
-            sr = y * sw * 4
-            dr = ((oy + y) * total_w + ox) * 4
-            canvas[dr:dr + sw * 4] = sbuf[sr:sr + sw * 4]
-
-    out_path = OUT / f'{out_name}.webp'
-    p = subprocess.Popen(
-        ['convert', '-size', f'{total_w}x{cell_h}', '-depth', '8', 'rgba:-',
-         '-quality', str(quality), '-define', 'webp:alpha-quality=100', str(out_path)],
-        stdin=subprocess.PIPE
-    )
-    p.communicate(bytes(canvas))
-    size_kb = out_path.stat().st_size / 1024
-    print(f"WROTE {out_name}.webp: {n} frames of {cell_w}x{cell_h} (sheet {total_w}x{cell_h}, {size_kb:.1f} KB)")
-    return n, cell_w, cell_h
-
-def main():
-    OUT.mkdir(parents=True, exist_ok=True)
     results = {}
 
-    # 1. Hero Attack (6 crisp poses: windup, overhead, lunge slash, thrust follow-through, low crouch, ready)
+    # 1. Hero attack: windup, overhead, slash, lunge and recovery.
     raw, w, h = load_rgb(SRC / 'hero_attack_sheet_1797765148034.jpg')
     rgba = build_rgba(raw, w, h)
     results['hero_attack'] = save_strip_webp('hero_attack', [
@@ -181,7 +167,6 @@ def main():
         crop_tight(rgba, w, h, (615, 4, 938, 386), True),    # 2: slashing arc
         crop_tight(rgba, w, h, (8, 390, 598, 768), True),    # 3: extended lunge
         crop_tight(rgba, w, h, (740, 390, 1105, 768), True), # 4: low recovery
-        crop_tight(rgba, w, h, (1120, 390, 1362, 768), True) # 5: ready stance
     ])
 
     # 2. Hero Combat Poses (guard/deflect, dodge dash, airborne hop, stagger)
@@ -202,7 +187,7 @@ def main():
         crop_tight(rgba, w, h, (339, 30, 682, 720), True),    # 1: windup
         crop_tight(rgba, w, h, (685, 30, 1068, 720), True),   # 2: slash
         crop_tight(rgba, w, h, (1064, 30, 1368, 720), True),  # 3: recovery
-    ])
+    ], walk=True)
 
     # 4. Hook-Spear Lancer (idle, coil windup, thrust lunge, recovery)
     raw, w, h = load_rgb(SRC / 'lancer_sprite_sheet_1797765151533.jpg')
@@ -212,7 +197,7 @@ def main():
         crop_tight(rgba, w, h, (345, 20, 714, 392), True),    # 1: coil windup
         crop_tight(rgba, w, h, (715, 20, 1360, 392), True),   # 2: extended thrust lunge
         crop_tight(rgba, w, h, (992, 400, 1372, 766), True),  # 3: recovery
-    ])
+    ], walk=True)
 
     # 5. Matsuri, the Lantern Duelist (top row: idle, windup, fiery slash, Phase-2 raise)
     raw, w, h = load_rgb(SRC / 'boss_matsuri_sheet_1797765152915.jpg')
@@ -221,17 +206,26 @@ def main():
         crop_tight(rgba, w, h, (8, 4, 348, 386), True),       # 0: idle w/ lantern
         crop_tight(rgba, w, h, (349, 4, 704, 386), True),     # 1: high windup
         crop_tight(rgba, w, h, (705, 4, 1096, 386), True),    # 2: fiery-gold slash
-        crop_tight(rgba, w, h, (1097, 4, 1374, 386), True),   # 3: Phase-2 ember lantern raise
-    ])
+        crop_tight(rgba, w, h, (1097, 4, 1374, 386), True,  # 3: Phase-2 ember lantern raise
+                   [(1097, 4), (1374, 4), (1374, 276), (1292, 357), (1290, 386), (1097, 386)]),
+        crop_tight(rgba, w, h, (360, 389, 704, 752), True), # 4: sweep windup
+        crop_tight(rgba, w, h, (672, 389, 1044, 752), True),# 5: grab reach
+    ], walk=True)
 
-    # 6. Hollow Reaver (clean windup cleaver pose from upper-middle-left)
+    # 6. Hollow Reaver (idle, overhead windup, cleave contact, planted recovery)
     raw, w, h = load_rgb(SRC / 'reaver_sprite_sheet_1797765151525.jpg')
     rgba = build_rgba(raw, w, h)
     results['reaver_heavy'] = save_strip_webp('reaver_heavy', [
-        crop_tight(rgba, w, h, (370, 0, 680, 560), True),     # 0: massive odachi overhead windup
-    ])
+        crop_tight(rgba, w, h, (4, 333, 367, 768), True,
+                   [(4, 333), (63, 337), (165, 377), (185, 338), (207, 369), (224, 396),
+                    (248, 418), (266, 420), (307, 446), (367, 447), (367, 767), (4, 767)]),
+        crop_tight(rgba, w, h, (370, 0, 680, 560), True),
+        crop_tight(rgba, w, h, (643, 384, 1070, 768), True,
+                   [(643, 522), (756, 465), (797, 432), (817, 430), (844, 404),
+                    (871, 384), (889, 422), (922, 390), (1070, 389), (1070, 767), (643, 767)]),
+        crop_tight(rgba, w, h, (1071, 389, 1376, 768), True,
+                   [(1071, 481), (1121, 438), (1172, 422), (1201, 398), (1215, 424),
+                    (1250, 402), (1375, 410), (1375, 767), (1071, 767)]),
+    ], walk=True)
 
-    print("MANIFEST:", results)
-
-if __name__ == '__main__':
-    main()
+    return results
