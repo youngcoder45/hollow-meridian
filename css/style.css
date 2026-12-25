@@ -161,6 +161,20 @@ button:hover, button:focus-visible{
 }
 
 /* ---------- HUD ---------- */
+.portrait{
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: #14100c;
+  object-fit: cover;
+  box-shadow: 0 0 12px rgba(0,0,0,.55);
+}
+.hero-portrait{ width: 54px; height: 54px; flex: 0 0 auto; }
+.boss-portrait{ width: 42px; height: 42px; }
+.boss-head{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 #hud{
   pointer-events: none;
   padding: 16px;
@@ -169,6 +183,7 @@ button:hover, button:focus-visible{
   gap: 10px;
   z-index: 31;
 }
+#hud .hud-row{ align-items: center; }
 #hud.hidden{ display: none; }
 .hud-row{
   display: flex;
@@ -253,8 +268,7 @@ button:hover, button:focus-visible{
 }
 #wave{
   position: absolute;
-  top: 16px; left: 50%;
-  transform: translateX(-50%);
+  top: 16px; right: 24px;
   font-size: 15px; letter-spacing: 0.22em;
   color: var(--gold);
   text-transform: uppercase;
@@ -264,7 +278,7 @@ button:hover, button:focus-visible{
 }
 #boss{
   position: absolute;
-  top: 10px; left: 50%;
+  top: 82px; left: 50%;
   transform: translateX(-50%);
   width: min(640px, 90vw);
   display: flex;
@@ -280,6 +294,25 @@ button:hover, button:focus-visible{
   color: #ece5d3; text-transform: uppercase;
   text-shadow: 0 0 16px rgba(0,0,0,.8);
 }
+.stats{
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 22px;
+  margin: 18px auto 20px;
+  max-width: 360px;
+  text-align: left;
+  font-size: 14px;
+}
+.stats:empty{ display: none; }
+.stats div{
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid rgba(212,162,74,.18);
+  padding-bottom: 4px;
+}
+.stats span{ color: #9a8c7a; }
+.stats b{ color: #ece5d3; font-weight: 600; }
 .bar.boss-hp{ width: 100%; height: 7px; background: rgba(0,0,0,.65); border: 1px solid var(--border); border-radius: 3px; }
 .bar.boss-hp .fill{ background: #b02a20; box-shadow: 0 0 12px rgba(176,42,32,.6); border-radius: 2px; }
 .bar.boss-po{ width: 100%; height: 6px; background: rgba(0,0,0,.55); border: 1px solid rgba(212,162,74,.45); border-radius: 3px; }

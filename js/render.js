@@ -1,102 +1,37 @@
 /**
- * Hollow Meridian &mdash; renderer with asset support.
- * Canvas 2D rendering: painted world, ground telegraphs, drawn figures,
- * particles, damage numbers, minimap, tips, end-game stats, screen shake,
- * vignette, and the menu attractor. Includes sprite asset loading for
- * enhanced character visuals.
+ * Hollow Meridian — renderer.
+ * Canvas 2D rendering: painted world, world-space telegraphs and hazards,
+ * animated compact sprite sheets with procedural fallbacks, particles,
+ * combat text, minimap, tips, atmosphere, vignette and the menu attractor.
  */
-import { PI2, ATK, COL, PAL, TYPES } from './entities.js';
+import { PI2, COL, PAL, TYPES } from './entities.js';
 import { SET } from './settings.js';
+import { HIT } from './combat.js';
+import { SPRITE_SHEETS } from './sprite-manifest.js';
 
 export class Renderer {
   constructor(canvas, assets) {
+    this.canvas = canvas;
     this.g = canvas.getContext('2d');
     this.assets = assets;
-    this.w = canvas.width;
-    this.h = canvas.height;
-    
-    // Asset cache and promises for loading
-    this.assetCache = {};
-    this.assetPromises = {};
+    this.w = canvas.width || 1280;
+    this.h = canvas.height || 720;
+    this.dpr = 1;
+    this.worldParticles = [];
+    this.worldTexts = [];
+    this.worldDamageNumbers = [];
   }
 
-  // Load all character sprite assets
-  async loadSpriteAssets() {
-    const assetUrls = [
-      'assets/hero.idle.png',
-      'assets/hero_walk.png',
-      'assets/villain_idle.png',
-      'assets/villian_attack.png'
-    ];
-    
-    // Load all assets in parallel
-    const loadPromises = assetUrls.map(url => this.loadAsset(url));
-    try {
-      await Promise.all(loadPromises);
-      console.log('All sprite assets loaded successfully');
-    } catch (error) {
-      console.warn('Some sprite assets failed to load, using procedural fallback:', error);
-    }
+  resize(w, h, dpr = 1){
+    this.w = Math.max(1, w);
+    this.h = Math.max(1, h);
+    this.dpr = dpr;
+    this.canvas.width = Math.max(1, Math.round(this.w * this.dpr));
+    this.canvas.height = Math.max(1, Math.round(this.h * this.dpr));
   }
 
-  // Load a single image asset
-  async loadAsset(url) {
-    if (this.assetCache[url]) return Promise.resolve(this.assetCache[url]);
-    if (this.assetPromises[url]) return this.assetPromises[url];
-    
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        this.assetCache[url] = img;
-        console.log(`Loaded sprite: ${url}`);
-        resolve(img);
-      };
-      img.onerror = (e) => {
-        console.warn(`Failed to load sprite: ${url}`, e);
-        reject(new Error(`Failed to load sprite: ${url}`));
-      };
-      img.src = `${url}?v=${Date.now()}`; // Cache busting
-    });
-  }
-
-  // Load all character sprite assets
-  async loadAssets() {
-    const assetUrls = [
-      'assets/hero.idle.png',
-      'assets/hero_walk.png',
-      'assets/villain_idle.png',
-      'assets/villian_attack.png'
-    ];
-    
-    // Load all assets in parallel
-    const loadPromises = assetUrls.map(url => this.loadAsset(url));
-    try {
-      await Promise.all(loadPromises);
-      console.log('All assets loaded successfully');
-    } catch (error) {
-      console.warn('Some assets failed to load, using procedural fallback:', error);
-    }
-  }
-
-  // Load a single image asset
-  async loadAsset(url) {
-    if (this.assetCache[url]) return Promise.resolve(this.assetCache[url]);
-    if (this.assetPromises[url]) return this.assetPromises[url];
-    
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        this.assetCache[url] = img;
-        console.log(`Loaded asset: ${url}`);
-        resolve(img);
-      };
-      img.onerror = (e) => {
-        console.warn(`Failed to load asset: ${url}`, e);
-        reject(new Error(`Failed to load asset: ${url}`));
-      };
-      // Add cache-busting query param to avoid browser cache issues
-      img.src = `${url}?v=${Date.now()}`;
-    });
+  baseTransform(){
+    this.g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
   }
 
   /* world coordinate -> screen coordinate */
@@ -108,308 +43,507 @@ export class Renderer {
   }
 
   /* ------------------------------------------------------------------ */
-  /* Primitive helpers                                                  */
-  /* ------------------------------------------------------------------ */
-  pg(a, c){
-    const g = this.g;
-    g.fillStyle = c;
-    g.beginPath();
-    g.moveTo(a[0], a[1]);
-    for (let i = 2; i < a.length; i += 2) g.lineTo(a[i], a[i + 1]);
-    g.closePath();
-    g.fill();
-  }
-
-  ln(a, b, c, d, col, w){
-    const g = this.g;
-    g.strokeStyle = col;
-    g.lineWidth = w;
-    g.beginPath();
-    g.moveTo(a, b);
-    g.lineTo(c, d);
-    g.stroke();
-  }
-
-  /* ------------------------------------------------------------------ */
   /* Painted world background                                           */
   /* ------------------------------------------------------------------ */
   drawWorld(){
     const g = this.g;
     if (this.assets.world){
-      g.drawImage(this.assets.world, -1200, -800);
+      const w = this.assets.worldW || this.assets.world.width;
+      const h = this.assets.worldH || this.assets.world.height;
+      g.drawImage(this.assets.world, -w / 2, -h / 2);
     }
   }
 
   /* ------------------------------------------------------------------ */
-  /* Ground telegraph decal (world-space)                               */
+  /* Ground telegraph decal (world-space, matches combat hitboxes)      */
   /* ------------------------------------------------------------------ */
   drawDecal(e){
     const g = this.g;
-    const p = e.tm / e.du;
-    const c = COL[e.at];
+    const p = Math.min(1, e.tm / e.du);
+    const c = COL[e.at] || COL.std;
     g.save();
     g.translate(e.x, e.y);
     g.rotate(e.lk);
     g.lineWidth = 3;
     g.strokeStyle = `rgba(${c}, 0.95)`;
-    g.fillStyle = `rgba(${c}, ${0.15 + 0.45 * p})`;
+    g.fillStyle = `rgba(${c}, ${0.16 + 0.42 * p})`;
+
     if (e.at === 'thr'){
-      g.strokeRect(0, -30, 150, 60);
-      g.fillRect(0, -30, 150 * p, 60);
+      const len = HIT.thr.len;
+      const halfW = HIT.thr.width;
+      g.strokeRect(0, -halfW, len, halfW * 2);
+      g.fillRect(0, -halfW, len * p, halfW * 2);
       g.beginPath();
-      g.moveTo(150, -30); g.lineTo(180, 0); g.lineTo(150, 30);
+      g.moveTo(len, -halfW); g.lineTo(len + 28, 0); g.lineTo(len, halfW);
       g.stroke();
     } else if (e.at === 'swp'){
-      g.beginPath(); g.arc(0, 0, 125, 0, PI2); g.stroke();
-      g.beginPath(); g.arc(0, 0, 125 * p, 0, PI2); g.fill();
+      const r = HIT.swp.r;
+      const half = HIT.swp.half;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.arc(0, 0, r, -half, half);
+      g.closePath();
+      g.stroke();
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.arc(0, 0, r * p, -half, half);
+      g.closePath();
+      g.fill();
     } else if (e.at === 'grab'){
-      g.beginPath(); g.arc(0, 0, 85, 0, PI2); g.stroke();
-      g.beginPath(); g.arc(0, 0, 85 * p, 0, PI2); g.fill();
-      g.beginPath(); g.arc(0, 0, 30, 0, PI2); g.stroke();
+      const r = HIT.grab.r;
+      g.beginPath(); g.arc(0, 0, r, 0, PI2); g.stroke();
+      g.beginPath(); g.arc(0, 0, r * p, 0, PI2); g.fill();
+      // Hexagon inset so the tell is readable by shape as well as colour.
+      g.beginPath();
+      for (let i = 0; i < 6; i++){
+        const a = i * Math.PI / 3;
+        const px = Math.cos(a) * r * 0.45, py = Math.sin(a) * r * 0.45;
+        if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
+      }
+      g.closePath(); g.stroke();
     } else {
-      g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 88, -1, 1); g.closePath(); g.stroke();
-      g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 88 * p, -1, 1); g.closePath(); g.fill();
+      const r = HIT.std.r;
+      const half = HIT.std.half;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.arc(0, 0, r, -half, half);
+      g.closePath();
+      g.stroke();
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.arc(0, 0, r * p, -half, half);
+      g.closePath();
+      g.fill();
     }
     g.restore();
   }
 
+  /* Boss fire hazards (world-space). */
+  drawHazards(world){
+    if (!world.hazards || !world.hazards.length) return;
+    const g = this.g;
+    for (const h of world.hazards){
+      const active = h.t > h.warn;
+      const lifeFade = active ? Math.max(0, Math.min(1, (h.warn + h.life - h.t) / 45)) : 1;
+      const p = Math.min(1, h.t / h.warn);
+      g.save();
+      g.translate(h.x, h.y);
+      if (!active){
+        const pulse = 0.5 + 0.35 * Math.sin(h.t * 0.22);
+        g.strokeStyle = `rgba(255, 160, 60, ${0.55 + pulse * 0.35})`;
+        g.lineWidth = 4;
+        g.setLineDash([12, 8]);
+        g.beginPath(); g.arc(0, 0, h.r, 0, PI2); g.stroke();
+        g.setLineDash([]);
+        g.fillStyle = `rgba(255, 120, 40, ${0.10 + 0.20 * p})`;
+        g.beginPath(); g.arc(0, 0, h.r * p, 0, PI2); g.fill();
+      } else {
+        const fill = g.createRadialGradient(0, 0, 4, 0, 0, h.r);
+        fill.addColorStop(0, `rgba(255, 230, 140, ${0.65 * lifeFade})`);
+        fill.addColorStop(0.45, `rgba(255, 120, 40, ${0.48 * lifeFade})`);
+        fill.addColorStop(1, `rgba(160, 34, 18, ${0.22 * lifeFade})`);
+        g.fillStyle = fill;
+        g.beginPath(); g.arc(0, 0, h.r, 0, PI2); g.fill();
+        g.strokeStyle = `rgba(255, 190, 100, ${0.8 * lifeFade})`;
+        g.lineWidth = 3;
+        g.beginPath(); g.arc(0, 0, h.r, 0, PI2); g.stroke();
+        for (let i = 0; i < 7; i++){
+          const a = i * 0.9 + h.t * 0.04;
+          const d = h.r * (0.35 + 0.45 * Math.abs(Math.sin(h.t * 0.07 + i)));
+          const fx = Math.cos(a) * d, fy = Math.sin(a) * d * 0.7;
+          const flick = 8 + 10 * Math.abs(Math.sin(h.t * 0.16 + i * 1.7));
+          g.fillStyle = `rgba(255, ${150 + i * 12}, 60, ${0.55 * lifeFade})`;
+          g.beginPath(); g.ellipse(fx, fy - flick * 0.4, 5, flick, 0, 0, PI2); g.fill();
+        }
+      }
+      g.restore();
+    }
+  }
+
   /* ------------------------------------------------------------------ */
-  /* Enhanced character drawing with asset support                      */
+  /* Character sprite selection                                         */
   /* ------------------------------------------------------------------ */
-  drawEntity(ent, cam, isPlayer){
+  getSpriteInfo(ent, isPlayer){
+    const animT = ent.animT || 0;
+    if (isPlayer){
+      let name = 'hero_idle';
+      let frame = Math.floor(animT / 9) % 8;
+      if (ent.dd > 0){
+        name = 'hero_walk';
+        frame = Math.floor(animT / 2) % 8;
+      } else if (ent.at > 0){
+        name = 'hero_walk';
+        const prog = 1 - ent.at / (ent.atMax || 16);
+        frame = Math.min(7, Math.floor(prog * 8));
+      } else if (ent.moving){
+        name = 'hero_walk';
+        frame = Math.floor(animT / 5) % 8;
+      }
+      const def = SPRITE_SHEETS[name];
+      return def ? { name, tint: null, frame, def } : null;
+    }
+
+    const type = TYPES[ent.k] || {};
+    if (ent.k === 'revenant'){
+      const name = 'revenant_attack';
+      const def = SPRITE_SHEETS[name];
+      if (!def) return null;
+      let frame;
+      if (ent.st === 't') frame = Math.min(def.frames - 1, Math.floor((ent.tm / ent.du) * def.frames));
+      else if (ent.dead) frame = 0;
+      else frame = Math.floor(animT / 12) % 2;
+      return { name, tint: 'ghost', frame, def };
+    }
+
+    if (ent.st === 't' || ent.st === 'r'){
+      const name = 'villain_attack';
+      const def = SPRITE_SHEETS[name];
+      if (!def) return null;
+      let frame;
+      if (ent.st === 't') frame = Math.min(def.frames - 1, Math.floor((ent.tm / ent.du) * def.frames));
+      else frame = Math.min(def.frames - 1, 7 + Math.min(2, Math.floor(ent.tm / 10)));
+      return { name, tint: type.tint || null, frame, def };
+    }
+
+    const name = 'villain_idle';
+    const def = SPRITE_SHEETS[name];
+    if (!def) return null;
+    const frame = ent.moving
+      ? Math.floor(animT / 5) % def.frames
+      : Math.floor(animT / 10) % def.frames;
+    return { name, tint: type.tint || null, frame, def };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Entity drawing                                                     */
+  /* ------------------------------------------------------------------ */
+  drawEntity(ent, cam, isPlayer, showBars = true){
     const g = this.g;
     const u = ent.sc || 1;
-    const s = this.toScreen(ent.x, ent.y, cam);
-    const fd = Math.cos(ent.fa) >= 0 ? 1 : -1;
-    const bob = Math.sin(ent.ph * 0.5) * 1.0;
-    const headY = -54 + bob;
-    const waist = -28 + bob;
+    const [sx, sy] = this.toScreen(ent.x, ent.y, cam);
+    const lift = (ent.lift || 0) * cam.z * cam.ky;
+    const groundY = sy - lift;
+    const fd = Math.cos(ent.fa || 0) >= 0 ? 1 : -1;
 
-    // Background shadow
+    // Ground shadow (smaller and lighter while hopping).
+    const liftK = 1 - Math.min(0.55, lift / 150);
     g.save();
-    g.translate(s[0], s[1]);
-    g.scale(u, u);
-    g.fillStyle = 'rgba(0,0,0,0.45)';
+    g.translate(sx, sy);
+    g.scale(cam.z * u * liftK, cam.z * u * liftK * cam.ky);
+    g.fillStyle = `rgba(0,0,0,${0.42 * liftK})`;
     g.beginPath();
-    g.ellipse(0, 0, 17, 17, 0, PI2);
+    g.ellipse(0, 0, 22, 10, 0, 0, PI2);
     g.fill();
     g.restore();
 
-    // Draw character sprite if assets are available
-    const sprite = this.getCharacterSprite(ent, isPlayer);
-    if (sprite) {
+    const info = this.getSpriteInfo(ent, isPlayer);
+    const sprite = info ? this.assets.getSheet(info.name, info.tint) : null;
+    let topY = groundY - 96 * cam.z * u;
+
+    if (sprite && info.def){
+      const def = info.def;
+      const frame = ((info.frame % def.frames) + def.frames) % def.frames;
+      const drawH = (isPlayer ? 100 : 96) * cam.z * u;
+      const drawW = drawH * (def.fw / def.fh);
+      const flash = isPlayer ? (ent.flash > 0 || ent.def > 0) : (ent.flash > 0);
+
       g.save();
-      g.translate(s[0], s[1]);
-      g.scale(fd * u * 0.8, u * 0.8); // Scale sprite appropriately
-      
-      // Calculate sprite position (centered on character)
-      const spriteWidth = 64;
-      const spriteHeight = 128;
-      const spriteX = -spriteWidth / 2;
-      const spriteY = -spriteHeight / 2;
-      
-      g.drawImage(sprite, spriteX, spriteY, spriteWidth, spriteHeight);
+      g.translate(sx, groundY - 2 * cam.z);
+      if (ent.dead && ent.reviveT > 0){
+        g.globalAlpha = 0.30 + 0.35 * Math.abs(Math.sin(ent.reviveT * 0.22));
+      } else if (ent.dead){
+        const k = Math.max(0, ent.deathT || 0) / 26;
+        g.globalAlpha = k * 0.85;
+        g.translate(0, (1 - k) * 18 * cam.z);
+        g.rotate((1 - k) * fd * 1.15);
+      } else if (!isPlayer && ent.st === 's'){
+        g.rotate(fd * 0.055 * Math.sin((ent.animT || 0) * 0.55));
+      }
+      g.scale(fd, 1);
+      if (def.pixel) g.imageSmoothingEnabled = false;
+      if (flash) g.filter = 'brightness(1.85) saturate(1.25)';
+      g.drawImage(
+        sprite,
+        frame * def.fw, 0, def.fw, def.fh,
+        -drawW / 2, -drawH, drawW, drawH
+      );
       g.restore();
-    } else {
-      // Fallback to procedural drawing
-      this.drawFallbackEntity(ent, cam, isPlayer, g, fd, u);
-    }
+      topY = groundY - drawH - 6 * cam.z;
 
-    // Health bar background
-    const healthBarWidth = 54;
-    const healthBarHeight = 6;
-    const healthBarX = s[0] - healthBarWidth / 2;
-    const healthBarY = s[1] + 40;
-
-    g.save();
-    g.translate(healthBarX, healthBarY);
-    g.scale(1 / u, 1 / u);
-    
-    g.fillStyle = 'rgba(0,0,0,0.6)';
-    g.fillRect(0, 0, healthBarWidth, healthBarHeight);
-    
-    const healthPercentage = Math.max(0, ent.hp / ent.mhp);
-    g.fillStyle = '#a8231b';
-    g.fillRect(0, 0, healthBarWidth * healthPercentage, healthBarHeight);
-    
-    g.restore();
-    
-    return [s[0], s[1] - 66 * u];
-  }
-
-  /* Get the appropriate character sprite based on state */
-  getCharacterSprite(ent, isPlayer){
-    if (isPlayer) {
-      // Hero characters
-      if (ent.at > 0 || ent.hop > 0 || ent.dd > 0) {
-        // Attack, hop, or dodge: use attack animation
-        return this.assetCache['assets/hero.idle.png'];
-      } else if (ent.ph > 20) {
-        // Walking: use walk animation
-        return this.assetCache['assets/hero_walk.png'];
-      } else {
-        // Idle: use idle animation
-        return this.assetCache['assets/hero.idle.png'];
+      // Colour-blind safe perilous mark uses shape + colour above the head.
+      if (!isPlayer && ent.k === 'boss' && ent.phase === 2){
+        const pulse = 0.5 + 0.5 * Math.sin((ent.animT || 0) * 0.14);
+        g.save();
+        g.strokeStyle = `rgba(255, 130, 50, ${0.25 + pulse * 0.4})`;
+        g.lineWidth = 2;
+        g.beginPath();
+        g.ellipse(sx, groundY, 30 * cam.z * u, 13 * cam.z * u, 0, 0, PI2);
+        g.stroke();
+        g.restore();
       }
     } else {
-      // Enemy characters
-      if (ent.at > 0) {
-        // Telegraphing attack
-        return this.assetCache['assets/villian_attack.png'];
-      } else {
-        // Idle or walking
-        return this.assetCache['assets/villain_idle.png'];
+      // Procedural fallback figures. One transform only, around ground point.
+      g.save();
+      g.translate(sx, groundY - 2 * cam.z);
+      if (ent.dead){
+        const k = Math.max(0, ent.deathT || 0) / 26;
+        g.globalAlpha = k;
+        g.rotate((1 - k) * fd * 1.1);
       }
+      g.scale(fd * cam.z * u, cam.z * u);
+      if (isPlayer) this.drawFallbackHero(ent, g);
+      else this.drawFallbackEnemy(ent, g);
+      g.restore();
+      topY = groundY - 76 * cam.z * u;
     }
+
+    // Shared action overlays in screen space.
+    if (isPlayer){
+      const cy = groundY - 48 * cam.z * u;
+      if ((ent.gd || ent.def > 0) && !ent.shock){
+        g.save();
+        g.strokeStyle = ent.def > 0 ? 'rgba(215,238,255,0.95)' : 'rgba(170,205,235,0.65)';
+        g.lineWidth = 3;
+        g.beginPath();
+        g.arc(sx, cy, 34 * cam.z * u, Math.PI * 0.72, Math.PI * 2.28);
+        g.stroke();
+        g.restore();
+      }
+      if (ent.at > 0 && !ent.shock){
+        const progress = 1 - ent.at / (ent.atMax || 16);
+        g.save();
+        g.translate(sx, cy);
+        g.scale(1, cam.ky);
+        g.strokeStyle = `rgba(255, 244, 214, ${0.25 + progress * 0.65})`;
+        g.lineWidth = 4 * cam.z;
+        g.beginPath();
+        g.arc(0, 0, 62 * cam.z * u, (ent.wa || 0) - 1.15, (ent.wa || 0) + 0.45);
+        g.stroke();
+        g.restore();
+      }
+      if (ent.shockFx > 0){
+        const p = 1 - ent.shockFx / 26;
+        g.save();
+        g.strokeStyle = `rgba(255, 210, 120, ${1 - p})`;
+        g.lineWidth = 5 * cam.z;
+        g.beginPath();
+        g.ellipse(sx, groundY, (20 + p * 190) * cam.z, (10 + p * 95) * cam.z * cam.ky, 0, 0, PI2);
+        g.stroke();
+        g.restore();
+      }
+      if (ent.revFx > 0){
+        const p = 1 - ent.revFx / 70;
+        g.save();
+        g.strokeStyle = `rgba(255, 200, 120, ${1 - p})`;
+        g.lineWidth = 4;
+        g.beginPath();
+        g.ellipse(sx, groundY, (20 + p * 130) * cam.z, (10 + p * 65) * cam.z * cam.ky, 0, 0, PI2);
+        g.stroke();
+        g.restore();
+      }
+    } else if (!ent.dead && ent.st === 's'){
+      g.save();
+      g.strokeStyle = 'rgba(255, 210, 120, 0.75)';
+      g.lineWidth = 2.5;
+      g.beginPath();
+      g.ellipse(sx, groundY, 27 * cam.z * u, 12 * cam.z * u, 0, 0, PI2);
+      g.stroke();
+      g.restore();
+    }
+
+    if (ent.dead && ent.reviveT > 0){
+      g.save();
+      g.strokeStyle = 'rgba(143, 242, 230, 0.8)';
+      g.lineWidth = 2.5;
+      g.beginPath();
+      g.ellipse(sx, groundY, 24 * cam.z * u, 11 * cam.z * u, 0, 0, PI2);
+      g.stroke();
+      g.restore();
+    }
+
+    return [sx, topY];
   }
 
-  /* Fallback procedural drawing for when images aren't available */
-  drawFallbackEntity(ent, cam, isPlayer, g, fd, u){
-    // Use the original procedural drawing logic
-    if (isPlayer) {
-      this.drawFallbackHero(ent, g, fd, u);
-    } else {
-      this.drawFallbackEnemy(ent, g, fd, u);
-    }
-  }
-
-  /* Original fallback hero drawing */
-  drawFallbackHero(ent, g, fd, u){
-    const bob = Math.sin(ent.ph * 0.5) * 1.0;
-    const waist = -28 + bob;
-    const headY = -54 + bob;
-
-    g.save();
-    g.translate(0, 0);
-    g.scale(fd * u, u);
-
+  /* Complete procedural hero fallback (local units, feet at 0,0). */
+  drawFallbackHero(ent, g){
     const pal = PAL.player;
-
+    const walk = ent.moving || ent.dd > 0 ? Math.sin((ent.ph || 0) * 1.4) * 6 : 0;
     // legs
-    const walk = Math.sin(ent.ph) * 5;
-    g.strokeStyle = pal.body;
-    g.lineWidth = 5;
+    g.strokeStyle = pal.legs;
+    g.lineWidth = 6;
+    g.lineCap = 'round';
     g.beginPath();
-    g.moveTo(-5, waist); g.lineTo(-7 - walk, -3);
-    g.moveTo(5, waist); g.lineTo(7 + walk, -3);
+    g.moveTo(-5, -30); g.lineTo(-8 - walk, -2);
+    g.moveTo(5, -30); g.lineTo(8 + walk, -2);
     g.stroke();
-
-    // torso
+    // coat
+    g.fillStyle = pal.coat;
+    g.beginPath();
+    g.moveTo(-12, -56); g.lineTo(11, -56); g.lineTo(14, -24); g.lineTo(-14, -24);
+    g.closePath(); g.fill();
+    // inner body
     g.fillStyle = pal.body;
     g.beginPath();
-    g.moveTo(-10, waist - 4);
-    g.lineTo(10, waist - 4);
-    g.lineTo(12, -6);
-    g.lineTo(-12, -6);
-    g.fill();
-
-    // sash / obi
+    g.moveTo(-8, -55); g.lineTo(7, -55); g.lineTo(8, -29); g.lineTo(-8, -29);
+    g.closePath(); g.fill();
+    // sash
     g.fillStyle = pal.sash;
-    g.fillRect(-11, -13, 22, 5);
-
-    // head
+    g.fillRect(-12, -37, 24, 5);
+    // head and top-knot
     g.fillStyle = pal.head;
-    g.beginPath();
-    g.arc(1, headY, 6.5, 0, PI2);
-    g.fill();
-    g.fillStyle = 'rgba(0, 0, 0, 0.35)';
-    g.beginPath();
-    g.arc(1.5, headY - 1, 3.4, PI2 * 0.3, PI2 * 1.7);
-    g.fill();
-
-    // stagger / aura
-    if (ent.st === 's'){
-      g.strokeStyle = 'rgba(226, 166, 60, 0.65)';
-      g.lineWidth = 2.2;
-      g.beginPath();
-      g.arc(1, headY - 10, 20, 0, PI2);
-      g.stroke();
-      g.fillStyle = 'rgba(226, 166, 60, 0.15)';
-      g.beginPath();
-      g.arc(1, headY - 10, 20, 0, PI2);
-      g.fill();
-    }
-    if (true && ent.stun > 0){
-      g.strokeStyle = 'rgba(220, 70, 60, 0.7)';
-      g.lineWidth = 2.2;
-      g.beginPath();
-      g.arc(1, headY - 10, 22, 0, PI2);
-      g.stroke();
-    }
-    // boss lantern aura
-    if (false){ // pal.k === 'boss'? Actually we need access to palette key
-      const f = 0.5 + 0.35 * Math.sin(performance.now() * 0.015);
-      g.strokeStyle = `rgba(168, 35, 27, ${0.35 * f})`;
-      g.lineWidth = 3;
-      g.beginPath();
-      g.arc(-16, headY - 22, 14, 0, PI2);
-      g.stroke();
-      g.fillStyle = 'rgba(224, 89, 42, 0.25)';
-      g.beginPath();
-      g.ellipse(-16, headY - 22, 5, 8, 0, 0, PI2);
-      g.fill();
-      g.fillStyle = 'rgba(255, 210, 122, 0.6)';
-      g.beginPath();
-      g.ellipse(-16, headY - 22, 2.2, 4, 0, 0, PI2);
-      g.fill();
-    }
-
-    // arms + weapon
-    const wx = fd * Math.cos(ent.wa);
-    const wy = Math.sin(ent.wa) * cam.ky - 0.14;
-    const hx = 2 + wx * 13;
-    const hy = -38 + wy * 11;
+    g.beginPath(); g.arc(1, -65, 7.5, 0, PI2); g.fill();
+    g.fillStyle = '#1c1a1f';
+    g.beginPath(); g.arc(-3, -72, 4, 0, PI2); g.fill();
+    // scarf
+    g.strokeStyle = '#b5552a';
+    g.lineWidth = 3;
+    g.beginPath(); g.moveTo(-10, -58); g.quadraticCurveTo(-20, -54 + walk * 0.4, -26, -60); g.stroke();
+    // arms + weapon, aimed with ent.wa
+    const wa = ent.wa || 0;
+    const wx = Math.cos(wa), wy = Math.sin(wa) * 0.72 - 0.18;
+    const hx = 2 + wx * 16, hy = -43 + wy * 12;
     g.strokeStyle = '#1c1a1f';
-    g.lineWidth = 4;
-    g.beginPath();
-    g.moveTo(-4, waist - 6); g.lineTo(hx - 2, hy);
-    g.moveTo(4, waist - 6); g.lineTo(hx + 2, hy);
-    g.stroke();
-    const bl = 42;
+    g.lineWidth = 4.5;
+    g.beginPath(); g.moveTo(-7, -50); g.lineTo(hx, hy); g.moveTo(8, -50); g.lineTo(hx, hy); g.stroke();
     g.strokeStyle = pal.weapon;
-    g.lineWidth = 2.8;
-    g.beginPath();
-    g.moveTo(hx, hy);
-    g.lineTo(hx + wx * bl, hy + wy * bl);
-    g.stroke();
-    g.fillStyle = '#fff';
-    g.beginPath();
-    g.arc(hx, hy, 2.2, 0, PI2);
-    g.fill();
+    g.lineWidth = 3.2;
+    g.beginPath(); g.moveTo(hx, hy); g.lineTo(hx + wx * 38, hy + wy * 38); g.stroke();
+    // stagger / stun rings
+    if (ent.stun > 0){
+      g.strokeStyle = 'rgba(220, 70, 60, 0.8)';
+      g.lineWidth = 2.4;
+      g.beginPath(); g.arc(1, -72, 17, 0, PI2); g.stroke();
+    }
+  }
 
+  /* Complete procedural enemy fallback. */
+  drawFallbackEnemy(ent, g){
+    const pal = PAL[ent.k] || PAL.foot;
+    const walk = ent.moving ? Math.sin((ent.animT || 0) * 0.35) * 5 : 0;
+    const lunge = ent.st === 't' ? Math.min(1, ent.tm / ent.du) : 0;
+    const size = ent.k === 'boss' ? 1.12 : 1;
+
+    g.save();
+    g.scale(size, size);
+    // legs
+    g.strokeStyle = pal.legs;
+    g.lineWidth = 6;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(-5, -28); g.lineTo(-8 - walk, -2);
+    g.moveTo(5, -28); g.lineTo(8 + walk, -2);
+    g.stroke();
+    // coat / torso
+    g.fillStyle = pal.coat;
+    g.beginPath();
+    g.moveTo(-12, -56); g.lineTo(11, -56); g.lineTo(14, -24); g.lineTo(-14, -24);
+    g.closePath(); g.fill();
+    g.fillStyle = pal.body;
+    g.beginPath();
+    g.moveTo(-8, -54); g.lineTo(8, -54); g.lineTo(9, -29); g.lineTo(-9, -29);
+    g.closePath(); g.fill();
+    // shoulder guards
+    g.fillStyle = pal.legs;
+    g.beginPath(); g.ellipse(-11, -51, 6, 8, -0.4, 0, PI2); g.fill();
+    g.beginPath(); g.ellipse(11, -51, 6, 8, 0.4, 0, PI2); g.fill();
+    // sash
+    g.fillStyle = pal.sash;
+    g.fillRect(-12, -37, 24, 5);
+    // head / helmet
+    g.fillStyle = pal.head;
+    g.beginPath(); g.arc(1, -64, 7.5, 0, PI2); g.fill();
+    if (ent.k === 'boss' || ent.k === 'foot' || ent.k === 'lance'){
+      g.fillStyle = pal.legs;
+      g.beginPath();
+      g.moveTo(-8, -69); g.lineTo(1, -79); g.lineTo(10, -69); g.lineTo(9, -65); g.lineTo(-7, -65);
+      g.closePath(); g.fill();
+    }
+    // weapon arm
+    const thrust = ent.at === 'thr' ? 1 : 0;
+    const reach = 24 + lunge * 20 + thrust * 14;
+    const hx = 9 + reach * 0.35, hy = -42 - lunge * 8;
+    g.strokeStyle = pal.legs;
+    g.lineWidth = 4.5;
+    g.beginPath(); g.moveTo(7, -49); g.lineTo(hx, hy); g.stroke();
+    g.strokeStyle = pal.weapon;
+    g.lineWidth = 3.2;
+    g.beginPath(); g.moveTo(hx, hy); g.lineTo(hx + reach * 0.8, hy - lunge * 8); g.stroke();
+    // boss lantern glow
+    if (ent.k === 'boss'){
+      g.fillStyle = 'rgba(255, 175, 80, 0.75)';
+      g.beginPath(); g.ellipse(-17, -50, 5, 8, 0, 0, PI2); g.fill();
+      g.fillStyle = 'rgba(255, 230, 150, 0.9)';
+      g.beginPath(); g.ellipse(-17, -50, 2.2, 4, 0, 0, PI2); g.fill();
+    }
+    // stagger aura
+    if (ent.st === 's'){
+      g.strokeStyle = 'rgba(255, 210, 120, 0.8)';
+      g.lineWidth = 2.3;
+      g.beginPath(); g.arc(1, -38, 26, 0, PI2); g.stroke();
+    }
     g.restore();
   }
 
-  /* Original fallback enemy drawing */
-  drawFallbackEnemy(ent, g, fd, u){
-    const pal = PAL[ent.k];
-    const bob = Math.sin(ent.ph * 0.5) * 1.0;
-
+  /* Perilous mark above the head: shape + colour, not colour alone. */
+  drawMark(e, cam, top){
+    if (e.dead || e.st !== 't') return;
+    const g = this.g;
+    const [x, y] = top;
+    const c = COL[e.at] || COL.std;
+    const p = Math.min(1, e.tm / e.du);
+    const perilous = e.at === 'thr' || e.at === 'swp' || e.at === 'grab';
     g.save();
-    g.translate(0, 0);
-    g.scale(fd * u, u);
+    g.translate(x, y - 15);
+    if (perilous){
+      const r = 13;
+      g.strokeStyle = `rgba(${c}, 0.95)`;
+      g.fillStyle = `rgba(${c}, 0.20 + 0.25 * p)`;
+      g.lineWidth = 2.5;
+      g.beginPath();
+      g.moveTo(0, -r); g.lineTo(r, 0); g.lineTo(0, r); g.lineTo(-r, 0);
+      g.closePath(); g.fill(); g.stroke();
+      // Contracting ring closes at impact.
+      g.beginPath();
+      g.arc(0, 0, r + (1 - p) * 10, 0, PI2);
+      g.stroke();
+      g.fillStyle = '#fff6df';
+      g.font = 'bold 15px Georgia';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(e.at === 'thr' ? '刺' : e.at === 'swp' ? '掃' : '掴', 0, 1);
+    } else {
+      g.strokeStyle = `rgba(${c}, 0.9)`;
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(0, 0, 9, -1, 1);
+      g.stroke();
+    }
+    g.restore();
+  }
 
-    const KC = {
-      p: ['#262733','#b32a20','#d7c2a4'],
-      foot: ['#5b4a32','#8b7a50','#cfa77a'],
-      lance: ['#2a1a1c','#a52a22','#c9a88a'],
-      reav: ['#7b3b2c','#4a2a20','#9a4c3a'],
-      boss: ['#ece8df','#a82a20','#dccab4']
-    };
-    const C = KC[ent.k];
-
-    // head silhouette
-    g.fillStyle = 'rgba(0,0,0,.45)';
-    g.beginPath();
-    g.ellipse(0,0,17,17*cam.ky,0,0,PI2);
-    g.fill();
-
-    // drawing continues with all original enemy figure code...
-    // (truncated for brevity - original code preserved)
+  /* Enemy health and posture bars. */
+  drawBars(e, cam, top){
+    if (e.dead || e.k === 'boss') return;
+    const g = this.g;
+    const [x, y] = top;
+    const w = 54 * (e.sc || 1) * Math.min(1.25, cam.z);
+    const h = 5;
+    const bx = x - w / 2;
+    const by = y - 13;
+    g.save();
+    g.fillStyle = 'rgba(0,0,0,0.62)';
+    g.fillRect(bx - 1, by - 1, w + 2, h + 2);
+    g.fillStyle = '#b83428';
+    g.fillRect(bx, by, w * Math.max(0, Math.min(1, e.hp / e.mhp)), h);
+    g.fillStyle = 'rgba(0,0,0,0.62)';
+    g.fillRect(bx - 1, by + h + 3, w + 2, 4);
+    g.fillStyle = '#f1dea0';
+    g.fillRect(bx, by + h + 4, w * Math.max(0, Math.min(1, e.po / 100)), 2);
+    g.restore();
   }
 
   /* ------------------------------------------------------------------ */
-  /* Damage numbers (screen-space)                                     */
+  /* Screen-space effects                                               */
   /* ------------------------------------------------------------------ */
   drawDamageNumbers(cam){
     const g = this.g;
@@ -418,7 +552,7 @@ export class Renderer {
       const s = this.toScreen(d.x, d.y, cam);
       const a = 1 - d.life / d.maxLife;
       g.save();
-      g.globalAlpha = a;
+      g.globalAlpha = Math.max(0, a);
       g.fillStyle = d.h ? '#ff6a5a' : '#f4e9c8';
       g.font = 'bold ' + (d.h ? 20 : 15) + 'px Georgia';
       g.textAlign = 'center';
@@ -427,21 +561,16 @@ export class Renderer {
     });
   }
 
-  setDamageNumbers(arr){
-    this.worldDamageNumbers = arr;
-  }
+  setDamageNumbers(arr){ this.worldDamageNumbers = arr || []; }
 
-  /* ------------------------------------------------------------------ */
-  /* Particles (screen-space)                                           */
-  /* ------------------------------------------------------------------ */
   drawParticles(cam){
     const g = this.g;
-    this.worldParticles.forEach(p => {
+    (this.worldParticles || []).forEach(p => {
       const s = this.toScreen(p.x, p.y, cam);
       const y = s[1] - p.z * cam.z;
       const a = 1 - p.life / p.maxLife;
       g.save();
-      g.globalAlpha = a;
+      g.globalAlpha = Math.max(0, a);
       if (p.kind === 'spark'){
         g.strokeStyle = p.color;
         g.lineWidth = 2 * cam.z;
@@ -455,27 +584,22 @@ export class Renderer {
       } else {
         g.fillStyle = p.color;
         g.beginPath();
-        g.arc(s[0], y, p.size * cam.z, 0, PI2);
+        g.arc(s[0], y, Math.max(0.5, p.size * cam.z), 0, PI2);
         g.fill();
       }
       g.restore();
     });
   }
 
-  setParticles(arr){
-    this.worldParticles = arr;
-  }
+  setParticles(arr){ this.worldParticles = arr || []; }
 
-  /* ------------------------------------------------------------------ */
-  /* Floating combat text (screen-space)                                */
-  /* ------------------------------------------------------------------ */
   drawTexts(cam){
     const g = this.g;
-    this.worldTexts.forEach(t => {
+    (this.worldTexts || []).forEach(t => {
       const s = this.toScreen(t.x, t.y, cam);
       const a = 1 - t.life / t.maxLife;
       g.save();
-      g.globalAlpha = a;
+      g.globalAlpha = Math.max(0, a);
       g.fillStyle = t.color;
       g.font = 'bold 15px Georgia';
       g.textAlign = 'center';
@@ -484,13 +608,9 @@ export class Renderer {
     });
   }
 
-  setTexts(arr){
-    this.worldTexts = arr;
-  }
+  setTexts(arr){ this.worldTexts = arr || []; }
 
-  /* ------------------------------------------------------------------ */
-  /* Minimap (screen-space, bottom-right)                               */
-  /* ------------------------------------------------------------------ */
+  /* Minimap with player, enemy markers and camera frame. */
   drawMinimap(world){
     const g = this.g;
     const P = world.player;
@@ -516,11 +636,28 @@ export class Renderer {
       g.arc(cx, cy, q * sc, 0, PI2);
       g.stroke();
     });
-    g.fillStyle = '#a3281c';
+
+    // Camera frame (approximate viewport footprint).
+    const vw = (this.w / cam.z) * sc;
+    const vh = (this.h / (cam.z * cam.ky)) * sc;
+    g.strokeStyle = 'rgba(236, 229, 211, 0.55)';
+    g.lineWidth = 1;
+    g.strokeRect(cx + (cam.x - world.w / (2 * cam.z)) * sc, cy + (cam.y - world.h / (2 * cam.z * cam.ky)) * sc, vw, vh);
+
+    world.enemies.forEach(e => {
+      if (e.dead && !(e.reviveT > 0)) return;
+      g.fillStyle = e.k === 'boss' ? '#ffd27a' : e.k === 'revenant' ? '#8ff2e6' : '#e07058';
+      g.beginPath();
+      g.arc(cx + e.x * sc, cy + e.y * sc, e.k === 'boss' ? 4.2 : 3, 0, PI2);
+      g.fill();
+    });
+
+    g.fillStyle = '#f4e9c8';
     g.beginPath();
-    g.ellipse(cx + P.x * sc, cy + P.y * sc, 3.2, 0, PI2);
+    g.arc(cx + P.x * sc, cy + P.y * sc, 3.4, 0, PI2);
     g.fill();
     g.restore();
+
     g.strokeStyle = '#d4a24a';
     g.lineWidth = 2;
     g.beginPath();
@@ -528,9 +665,6 @@ export class Renderer {
     g.stroke();
   }
 
-  /* ------------------------------------------------------------------ */
-  /* Tips system                                                      */
-  /* ------------------------------------------------------------------ */
   drawTips(world){
     const g = this.g;
     if (world.t >= 1500) return;
@@ -553,33 +687,6 @@ export class Renderer {
   }
 
   /* ------------------------------------------------------------------ */
-  /* End-game stats screen                                             */
-  /* ------------------------------------------------------------------ */
-  drawEndStats(world){
-    const g = this.g;
-    const S = world.S;
-    if (world.dT < 45) return;
-    const w = Math.min(540, this.w - 32);
-    const x = this.w / 2 - w / 2;
-    const y = this.h * 0.08;
-    const t = S.t / 60 | 0;
-    const ac = S.swings ? Math.round(S.hits / S.swings * 100) : 0;
-
-    g.fillStyle = 'rgba(10,8,6,.74)';
-    g.fillRect(x,y,w,64);
-    g.strokeStyle = 'rgba(212,162,74,.55)';
-    g.lineWidth = 1;
-    g.strokeRect(x+.5,y+.5,w-1,63);
-
-    g.textAlign = 'center';
-    g.fillStyle = '#ece5d3';
-    g.font = '15px Georgia';
-    const mm = (n) => (n<10?'0':'')+n;
-    g.fillText('Time '+(t/60|0)+':'+mm(t%60)+'   Slain '+world.kills+'   Deflects '+S.df+' ('+S.pf+' perfect)',this.w/2,y+26);
-    g.fillText('Deathblows '+S.db+'   Counters '+S.cn+'   Dodges '+S.dg+'   Accuracy '+ac+'%',this.w/2,y+48);
-  }
-
-  /* ------------------------------------------------------------------ */
   /* Main in-game render                                                */
   /* ------------------------------------------------------------------ */
   draw(world, input){
@@ -591,29 +698,33 @@ export class Renderer {
     this.setTexts(world.texts);
     this.setDamageNumbers(world.damageNumbers);
 
-    g.setTransform(1, 0, 0, 1, 0, 0);
+    this.baseTransform();
     g.fillStyle = '#0a0807';
     g.fillRect(0, 0, this.w, this.h);
 
     const sh = world.shake > 0.3 ? (Math.random() - 0.5) * world.shake * SET.shake : 0;
+
+    // Camera/world layer.
     g.save();
-    g.translate(this.w / 2 + sh, this.h / 2 + sh);
+    g.translate(sh, sh);
+    g.save();
+    g.translate(this.w / 2, this.h / 2);
     g.scale(cam.z, cam.z * cam.ky);
     g.translate(-cam.x, -cam.y);
-
     this.drawWorld();
-
-    // ground telegraphs (world-space)
     world.enemies.forEach(e => {
-      if (e.st === 't') this.drawDecal(e);
+      if (e.st === 't' && !e.dead) this.drawDecal(e);
     });
+    this.drawHazards(world);
+    g.restore();
 
-    // painter's algorithm by screen Y
+    // Screen-space gameplay layer (entities, particles, text).
     const drawables = [];
     world.enemies.forEach(e => {
-      if (e.dead) return;
-      const s = this.toScreen(e.x, e.y, cam);
-      drawables.push({ y: s[1], ent: e, player: false });
+      if (!e.dead || (e.deathT > 0 || e.reviveT > 0)){
+        const s = this.toScreen(e.x, e.y, cam);
+        drawables.push({ y: s[1], ent: e, player: false });
+      }
     });
     const ps = this.toScreen(P.x, P.y, cam);
     drawables.push({ y: ps[1], ent: P, player: true });
@@ -621,7 +732,7 @@ export class Renderer {
 
     drawables.forEach(d => {
       const top = this.drawEntity(d.ent, cam, d.player);
-      if (!d.player) {
+      if (!d.player && !d.ent.dead){
         this.drawMark(d.ent, cam, top);
         this.drawBars(d.ent, cam, top);
       }
@@ -632,22 +743,11 @@ export class Renderer {
     this.drawTexts(cam);
     g.restore();
 
-    // screen-space post process
+    // Screen-space post process and HUD overlays.
     this.present(world);
-
-    // atmosphere: mist + falling leaves (screen-space)
-    if (SET.atm){
-      this.drawAtmosphere(world);
-    }
-
-    // minimap
+    if (SET.atm) this.drawAtmosphere(world);
     this.drawMinimap(world);
-
-    // tips
     this.drawTips(world);
-
-    // end-game stats
-    this.drawEndStats(world);
   }
 
   /* ------------------------------------------------------------------ */
@@ -655,7 +755,7 @@ export class Renderer {
   /* ------------------------------------------------------------------ */
   drawAttractor(t, cam){
     const g = this.g;
-    g.setTransform(1, 0, 0, 1, 0, 0);
+    this.baseTransform();
     g.fillStyle = '#0a0807';
     g.fillRect(0, 0, this.w, this.h);
     const sh = Math.sin(t * 0.0013) * 6;
@@ -664,16 +764,58 @@ export class Renderer {
     g.scale(cam.z, cam.z * cam.ky);
     g.translate(-cam.x, -cam.y);
     this.drawWorld();
-    const idle = (x, y, k, fa) => ({ x, y, fa, wa: fa, ph: t * 0.04, sc: k === 'boss' ? 1.3 : 1.0, lift: 0, st: 'i', jx: 0, k });
-    this.drawEntity(idle(-210, -70, 'foot', Math.PI), cam, false);
-    this.drawEntity(idle(0, 60, 'player', Math.sin(t * 0.0007) * 0.5), cam, true);
     g.restore();
+
+    const fx = -150, fy = -25;
+    const px = 0, py = 80;
+    const footAng = Math.atan2(py - fy, px - fx);
+    const heroAng = Math.atan2(fy - py, fx - px);
+    const idleEnemy = {
+      x: fx, y: fy, fa: footAng, wa: footAng, ph: t * 0.04, animT: t,
+      sc: 1.05, lift: 0, st: 'i', jx: 0, k: 'foot', hp: 1, mhp: 1,
+      moving: false, flash: 0, at: ''
+    };
+    const idleHero = {
+      x: px, y: py, fa: heroAng, wa: heroAng, ph: t * 0.04, animT: t,
+      sc: 1.05, lift: 0, st: 'i', jx: 0, hp: 1, maxHp: 1, mhp: 1,
+      moving: false, flash: 0, at: 0, dd: 0, gd: 0, def: 0
+    };
+    this.drawEntity(idleEnemy, cam, false, false);
+    this.drawEntity(idleHero, cam, true, false);
     this.present({ shake: 0, flash: 0, lowHpTint: 0 });
   }
 
-  /* ------------------------------------------------------------------ */
-  /* Vignette, low-health tint, hit flash                               */
-  /* ------------------------------------------------------------------ */
+  /* Falling leaves and drifting mist. */
+  drawAtmosphere(world){
+    const g = this.g;
+    const t = world.t || 0;
+    g.save();
+    // Soft mist bands.
+    for (let i = 0; i < 4; i++){
+      const y = this.h * (0.48 + i * 0.12) + Math.sin(t * 0.006 + i) * 12;
+      const grad = g.createLinearGradient(0, y - 46, 0, y + 46);
+      grad.addColorStop(0, 'rgba(210, 200, 185, 0)');
+      grad.addColorStop(0.5, `rgba(210, 200, 185, ${0.035 + i * 0.012})`);
+      grad.addColorStop(1, 'rgba(210, 200, 185, 0)');
+      g.fillStyle = grad;
+      g.fillRect(0, y - 46, this.w, 92);
+    }
+    // Falling maple leaves.
+    (world.leaves || []).forEach(l => {
+      g.save();
+      g.translate(l.x, l.y);
+      g.rotate(l.r);
+      g.globalAlpha = 0.78;
+      g.fillStyle = l.c;
+      g.beginPath();
+      g.ellipse(0, 0, l.s, l.s * 0.48, 0, 0, PI2);
+      g.fill();
+      g.restore();
+    });
+    g.restore();
+  }
+
+  /* Vignette, low-health tint, hit flash. */
   present(world){
     const g = this.g;
     const vg = g.createRadialGradient(
@@ -689,7 +831,7 @@ export class Renderer {
       g.fillRect(0, 0, this.w, this.h);
     }
     if (world.flash > 0){
-      g.fillStyle = `rgba(255, 255, 255, ${(world.flash / 14) * 0.5})`;
+      g.fillStyle = `rgba(255, 255, 255, ${Math.min(0.5, (world.flash / 14) * 0.5)})`;
       g.fillRect(0, 0, this.w, this.h);
     }
   }

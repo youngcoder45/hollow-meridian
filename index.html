@@ -20,7 +20,7 @@
       <div class="divider"></div>
       <nav>
         <button id="btnStart" class="primary">Begin the hunt</button>
-        <button id="btnControls">How to fight</button>
+        <button id="btnControls" aria-expanded="false">How to fight</button>
         <button id="btnSettings">Settings</button>
         <button id="btnSound">Sound: On</button>
       </nav>
@@ -34,9 +34,9 @@
           <tr><td>Space</td><td>Dodge-step &bull; dodge <i>toward</i> a crimson thrust to Counter</td></tr>
           <tr><td>Shift</td><td>Hop over amber sweeps</td></tr>
           <tr><td>Q</td><td>Shockwave (2 Spirit Emblems)</td></tr>
-          <tr><td>R</td><td>Rise again (after death)</td></tr>
+          <tr><td>R</td><td>Return to the menu (after death or victory)</td></tr>
         </table>
-        <p class="hint">White outline: Deflect &bull; Crimson line: Dodge toward the foe &bull; Amber ring: Hop &bull; Violet circle: Dodge out</p>
+        <p class="hint">Keyboard + mouse required. White outline: Deflect &bull; Crimson line: Dodge toward the foe &bull; Amber ring: Hop &bull; Violet circle: Dodge out, never block.</p>
       </div>
     </div>
   </div>
@@ -44,6 +44,7 @@
   <!-- in-game HUD (DOM overlay) -->
   <div id="hud" class="hidden">
     <div class="hud-row">
+      <img id="heroPortrait" class="portrait hero-portrait" src="assets/sprites/portrait_hero.webp" alt="Hero portrait" width="54" height="54">
       <div class="stat">
         <div class="label">Health</div>
         <div class="bar health"><div class="fill" id="barHp"></div></div>
@@ -58,7 +59,10 @@
     </div>
     <div id="wave">Wave 1 of 4</div>
     <div id="boss" class="hidden">
-      <div class="boss-name" id="bossName">Matsuri, the Lantern Duelist</div>
+      <div class="boss-head">
+        <img id="bossPortrait" class="portrait boss-portrait" src="assets/sprites/portrait_boss.webp" alt="" width="42" height="42">
+        <div class="boss-name" id="bossName">Matsuri, the Lantern Duelist</div>
+      </div>
       <div class="bar boss-hp"><div class="fill" id="barBossHp"></div></div>
       <div class="bar boss-po"><div class="fill" id="barBossPo"></div></div>
       <div class="pips" id="bossPips"></div>
@@ -70,7 +74,8 @@
     <div class="panel" style="text-align:center;">
       <div id="goTitle" class="big">死</div>
       <div id="goSub">You fell.</div>
-      <div id="goHint" class="hint">Press R to rise again.</div>
+      <div id="goStats" class="stats" aria-live="polite"></div>
+      <div id="goHint" class="hint">Press R to return to the menu.</div>
       <button id="btnRestart" class="primary">Return to the menu</button>
     </div>
   </div>
@@ -94,6 +99,7 @@
   </div>
 </div>
 
+<noscript><p style="padding:24px;color:#f4e9dc;background:#0f0b09;">Hollow Meridian needs JavaScript to run.</p></noscript>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

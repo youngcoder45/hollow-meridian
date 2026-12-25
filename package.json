@@ -1,0 +1,15 @@
+{
+  "name": "hollow-meridian",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sekiro-style posture combat in a browser arena.",
+  "scripts": {
+    "serve": "python3 -m http.server 8000",
+    "test": "node scripts/check.mjs",
+    "test:browser": "node tests/smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.55.0"
+  }
+}

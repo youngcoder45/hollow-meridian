@@ -113,6 +113,7 @@ export class Enemy {
     this.pips = kind === 'boss' ? 2 : 1;
     this.dead = false;
     this.counted = false;
+    this.deathT = 0;
     this.flash = 0;
     this.jx = 0;
     this.moving = false;

@@ -1,0 +1,29 @@
+# OS and editor files
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Local tooling and dependencies
+.freebuff/
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# Logs and test output
+*.log
+test-results/
+playwright-report/
+dist/
+
+# Environment files
+.env
+.env.*
+
+# Graphify local cache/artifacts (keep graph.json and GRAPH_REPORT.md)
+graphify-out/cache/
+graphify-out/graph.html
+graphify-out/.graphify_*
+graphify-out/manifest.json

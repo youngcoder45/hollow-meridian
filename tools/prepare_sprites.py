@@ -124,11 +124,6 @@ def write_manifest(meta):
         "  boss: 'assets/sprites/portrait_boss.webp',",
         "};",
         "",
-        "/* Animated WebP kept from the original assets. */",
-        "export const ANIMATED_ASSETS = {",
-        "  revenant: 'assets/character_attack.webp',",
-        "};",
-        "",
     ]
     (ROOT / "js" / "sprite-manifest.js").write_text("\n".join(lines), encoding="utf-8")
 

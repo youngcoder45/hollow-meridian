@@ -14,8 +14,3 @@ export const PORTRAITS = {
   hero: 'assets/sprites/portrait_hero.webp',
   boss: 'assets/sprites/portrait_boss.webp',
 };
-
-/* Animated WebP kept from the original assets. */
-export const ANIMATED_ASSETS = {
-  revenant: 'assets/character_attack.webp',
-};

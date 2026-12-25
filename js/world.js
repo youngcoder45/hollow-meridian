@@ -7,7 +7,7 @@
  */
 import { SET } from './settings.js';
 import { Player, Enemy, Particle, FloatingText, TYPES, ATK } from './entities.js';
-import { enemyHitbox, hitTest, playerHitbox, pointInArc, addPosture } from './combat.js';
+import { enemyHitbox, hitTest, playerHitbox, pointInArc, addPosture, DEFLECT_WINDOW, PERFECT_FRAMES } from './combat.js';
 
 const PI2 = Math.PI * 2;
 export const MAX_WAVES = 4;
@@ -168,6 +168,20 @@ export class World {
     this.spawn(0);
   }
 
+  /* Clear the run and return to the title screen state. */
+  toMenu(){
+    this.state = 'MENU';
+    this.player.reset();
+    this.enemies = [];
+    this.particles = [];
+    this.texts = [];
+    this.damageNumbers = [];
+    this.hazards = [];
+    this.paused = false;
+    this.waveTimer = 0;
+    this.hitstop = 0;
+  }
+
   /* ------------------------------------------------------------------ */
   /* Spawning & waves                                                    */
   /* ------------------------------------------------------------------ */
@@ -283,6 +297,7 @@ export class World {
       if (h.t === h.warn + 1) {
         this.spawnSpark(h.x, h.y - 8, 14, '#ff9a4a', 5, 18, 1.6);
         this.screenShake(4);
+        audio.fireIgnite();
       }
       const active = h.t > h.warn && h.t < h.warn + h.life;
       if (active) {
@@ -332,20 +347,21 @@ export class World {
   /* ------------------------------------------------------------------ */
   /* Death / kills                                                       */
   /* ------------------------------------------------------------------ */
-  killEnemy(e){
+  killEnemy(e, audio){
     if (e.counted) return;
     e.counted = true;
     this.kills++;
     const P = this.player;
     P.em = Math.min(6, P.em + 1);
     this.spawnSpark(e.x, e.y - 26, 16, '#ffe7b0', 5.5, 20, 1.6);
+    if (audio) audio.enemyDeath();
     if (this.kills % 2 === 0 && P.rev < 3) {
       P.rev++;
       this.spawnText(P.x, P.y - 72, 'Ember Restored', '#ffd98a', 85);
     }
   }
 
-  lethalHit(e){
+  lethalHit(e, audio){
     // The Lantern Revenant rises once more before staying down.
     if (e.k === 'revenant' && !e.revived) {
       e.revived = true;
@@ -362,7 +378,8 @@ export class World {
     e.dead = true;
     e.hp = 0;
     e.st = 'd';
-    this.killEnemy(e);
+    e.deathT = 26;
+    this.killEnemy(e, audio);
   }
 
   reviveRevenant(e, audio){
@@ -452,7 +469,7 @@ export class World {
         addPosture(e, 24);
         if (e.hp <= 0) {
           if (e.k === 'boss') { e.hp = 1; e.po = 100; }
-          else { this.lethalHit(e); return; }
+          else { this.lethalHit(e, audio); return; }
         }
         this.checkStagger(e, audio);
       });
@@ -478,7 +495,7 @@ export class World {
         P.em = Math.min(6, P.em + 1);
         audio.deathblow();
         if (e.pips <= 0) {
-          this.lethalHit(e);
+          this.lethalHit(e, audio);
         } else {
           e.po = 0;
           e.st = 'r';
@@ -505,7 +522,7 @@ export class World {
           e.hp = 1;
           e.po = 100;
         } else {
-          this.lethalHit(e);
+          this.lethalHit(e, audio);
           return;
         }
       }
@@ -566,16 +583,19 @@ export class World {
       return;
     }
 
-    // 3. Grab: cannot be deflected or blocked; guard only softens it slightly.
+    // 3. Grab: cannot be deflected or blocked.
     if (e.at === 'grab') {
-      this.damagePlayer(a.dmg * (P.gd ? 0.8 : 1), a.po, audio);
+      this.damagePlayer(a.dmg, a.po, audio);
       this.spawnText(P.x, P.y - 72, 'Seized', '#d9a0f0', 48);
       return;
     }
 
-    // 4. Deflect / block.
-    if (P.def > 0) {
-      const pf = P.def > 7;   // first 5 frames of the 12-frame window
+    // 4. Deflect / block. The player must face the attacker to deflect it.
+    const ex = e.x - P.x, ey = e.y - P.y;
+    const el = Math.hypot(ex, ey) || 1;
+    const facingFoe = (Math.cos(P.fa) * ex + Math.sin(P.fa) * ey) / el > 0.15;
+    if (P.def > 0 && facingFoe) {
+      const pf = P.def > DEFLECT_WINDOW - PERFECT_FRAMES;
       this.S.df++;
       addPosture(e, pf ? 32 : 18);
       if (pf) {
@@ -640,6 +660,7 @@ export class World {
 
   updateEnemy(e, P, audio){
     if (e.dead) {
+      if (e.deathT > 0) e.deathT--;
       if (e.reviveT > 0) {
         e.reviveT--;
         if (e.reviveT % 12 === 0) {
@@ -792,6 +813,8 @@ export class World {
     if (this.hitstop > 0) { this.hitstop--; return; }
 
     const P = this.player;
+    if (P.def > 0) P.def--;
+    if (P.iv > 0) P.iv--;
     const cam = this.camera;
 
     if (this.perilousCd > 0) this.perilousCd--;
@@ -848,7 +871,7 @@ export class World {
       }
 
       // hop (Shift) — clears amber sweeps
-      if (input.pressed('Shift') && P.hop <= 0 && P.dd <= 0) {
+      if ((input.pressed('ShiftLeft') || input.pressed('ShiftRight')) && P.hop <= 0 && P.dd <= 0) {
         P.hop = 22;
         audio.hop();
       }
@@ -876,6 +899,7 @@ export class World {
       if (input.pressed('KeyQ') && P.em >= 2 && P.at <= 0 && P.dd <= 0) {
         P.em -= 2;
         P.shock = true;
+        this.S.swings += 1;
         P.at = 20;
         P.atMax = 20;
         P.atkCd = 14;
@@ -904,6 +928,7 @@ export class World {
           P.y += iy * sp;
           P.moving = true;
           P.ph += 0.3;
+          if (P.animT % 24 === 0) audio.footstep();
         }
       }
 
@@ -979,8 +1004,8 @@ export class World {
     // fire hazards
     this.updateHazards(P, audio);
 
-    // drop enemies that are fully dead (reviving revenants stay)
-    this.enemies = this.enemies.filter(e => !(e.dead && e.reviveT <= 0));
+    // drop enemies after their death animation ends (reviving revenants stay)
+    this.enemies = this.enemies.filter(e => !(e.dead && e.reviveT <= 0 && e.deathT <= 0));
 
     // effects
     this.updateFxOnly();

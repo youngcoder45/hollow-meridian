@@ -1,0 +1,38 @@
+name: Feature request
+description: Suggest a gameplay, art, audio or repository improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      placeholder: Describe the current gap or frustration.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposed change
+      placeholder: Describe the smallest version that would help.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Gameplay
+        - Enemy or boss design
+        - Art or animation
+        - Audio
+        - Accessibility
+        - Docs or tooling
+        - CI, templates or repository
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      placeholder: Optional.
