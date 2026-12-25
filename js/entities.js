@@ -5,12 +5,24 @@
  */
 export const PI2 = Math.PI * 2;
 
+/* Explicit enemy AI state codes (preserving legacy single-letter keys). */
+export const AI_STATE = {
+  IDLE: 'i',
+  APPROACH: 'a',
+  POSITION: 'p',
+  TELEGRAPH: 't',
+  ATTACK: 'k',
+  RECOVERY: 'r',
+  STAGGER: 's',
+  DEATH: 'd'
+};
+
 /* Attack definitions: duration (frames), damage, posture damage, perilous flag */
 export const ATK = {
-  std:  { du: 34, dmg: 12, po: 15, pe: 0 },   // standard strike  → deflect or sidestep
-  thr:  { du: 54, dmg: 26, po: 30, pe: 1 },   // perilous thrust  → dodge toward (Pierce Counter)
-  swp:  { du: 56, dmg: 26, po: 30, pe: 1 },   // perilous sweep   → hop over
-  grab: { du: 66, dmg: 38, po: 42, pe: 2 }    // perilous grab    → dodge out, cannot block
+  std:  { du: 34, dmg: 12, po: 15, pe: 0, rec: 28 },   // standard strike  → deflect or sidestep
+  thr:  { du: 54, dmg: 26, po: 30, pe: 1, rec: 36 },   // perilous thrust  → dodge toward (Pierce Counter)
+  swp:  { du: 56, dmg: 26, po: 30, pe: 1, rec: 34 },   // perilous sweep   → hop over
+  grab: { du: 66, dmg: 38, po: 42, pe: 2, rec: 40 }    // perilous grab    → dodge out, cannot block
 };
 
 export const COL = {
@@ -20,13 +32,33 @@ export const COL = {
   grab: '190,104,232'
 };
 
-/* Enemy archetypes.  `tint` selects the recoloured sprite sheet. */
+/* Enemy archetypes. `tint` selects the recoloured sprite sheet. */
 export const TYPES = {
-  foot:     { key: 'foot',     name: 'Ashen Footman',        hp: 42,  rg: 112, s: 1.25, sc: 1.00, tint: 'steel',   weight: 1, palette: 'foot' },
-  lance:    { key: 'lance',    name: 'Hook-Spear Lancer',    hp: 50,  rg: 166, s: 1.45, sc: 1.00, tint: 'crimson', weight: 1, palette: 'lance' },
-  reav:     { key: 'reav',     name: 'Hollow Reaver',        hp: 96,  rg: 106, s: 0.82, sc: 1.42, tint: 'ember',   weight: 2, palette: 'reav' },
-  revenant: { key: 'revenant', name: 'Lantern Revenant',     hp: 58,  rg: 122, s: 1.18, sc: 1.04, tint: 'ghost',   weight: 2, palette: 'revenant' },
-  boss:     { key: 'boss',     name: 'Matsuri, the Lantern Duelist', hp: 180, rg: 116, s: 1.34, sc: 1.20, tint: 'gold', weight: 3, palette: 'boss' }
+  foot: {
+    key: 'foot', name: 'Ashen Footman', role: 'Duelist',
+    hp: 44, rg: 112, s: 1.25, sc: 1.00, tint: 'steel', weight: 1, palette: 'foot',
+    poResist: 1.0, poRegen: 0.095, rec: 28
+  },
+  lance: {
+    key: 'lance', name: 'Hook-Spear Lancer', role: 'Thrust Sentinel',
+    hp: 52, rg: 164, s: 1.42, sc: 1.00, tint: 'crimson', weight: 1, palette: 'lance',
+    poResist: 1.0, poRegen: 0.09, rec: 34
+  },
+  reav: {
+    key: 'reav', name: 'Hollow Reaver', role: 'Heavy Guard',
+    hp: 96, rg: 108, s: 0.84, sc: 1.40, tint: 'ember', weight: 2, palette: 'reav',
+    poResist: 0.78, poRegen: 0.075, rec: 38
+  },
+  revenant: {
+    key: 'revenant', name: 'Lantern Revenant', role: 'Spirit Duelist',
+    hp: 58, rg: 122, s: 1.18, sc: 1.04, tint: 'ghost', weight: 2, palette: 'revenant',
+    poResist: 0.95, poRegen: 0.11, rec: 30
+  },
+  boss: {
+    key: 'boss', name: 'Matsuri, the Lantern Duelist', role: 'Final Duelist',
+    hp: 190, rg: 118, s: 1.36, sc: 1.20, tint: 'gold', weight: 3, palette: 'boss',
+    poResist: 0.74, poRegen: 0.06, rec: 30
+  }
 };
 
 /* Per-type palette for the procedural fallback figures. */
@@ -50,33 +82,41 @@ export class Player {
   reset(){
     this.x = 0;
     this.y = 70;
+    this.vx = 0;                 // smoothed velocity x
+    this.vy = 0;                 // smoothed velocity y
     this.fa = -Math.PI / 2;      // facing angle (aimed at mouse)
     this.wa = 0;                 // weapon angle (fallback renderer)
     this.hp = 100;
     this.maxHp = 100;
     this.po = 0;                 // posture 0–100
+    this.poRegenDelay = 0;       // frames before posture begins recovering
     this.em = 0;                 // spirit emblems 0–6
     this.rev = 1;                // Ember Return charges 0–3
     this.stun = 0;               // posture break frames
-    this.at = 0;                 // attack windup frames remaining
+    this.at = 0;                 // attack windup/active/recovery frames remaining
     this.atMax = 16;             // duration of current swing (for animation)
-    this.atkCd = 0;              // frames between auto-chained swings
+    this.atPhase = 'idle';       // idle | startup | active | recovery
+    this.swingId = 0;            // unique id per swing to prevent multi-hits
+    this.hitIds = new Set();     // enemy ids hit in current swing
+    this.atkCd = 0;              // frames between chained swings
     this.ab = 0;                 // buffered attack frames
     this.dd = 0;                 // dodge frames remaining
-    this.dx = 0; this.dy = 0;    // dodge velocity
+    this.dx = 0; this.dy = 0;    // dodge direction
     this.iv = 0;                 // invulnerability frames
     this.hop = 0;                // hop (airborne) frames
     this.lift = 0;               // visual hop height (world units)
     this.def = 0;                // deflect-ready frames (tap)
+    this.defFail = 0;            // brief recovery if deflect missed/whiffed
     this.gd = 0;                 // guard held
     this.flash = 0;              // hit flash frames
-    this.shock = false;          // Q shockwave queued for next strike frame
+    this.shock = false;          // Q shockwave queued for strike frame
     this.shockFx = 0;            // shockwave visual ring frames
     this.tapN = 0;               // deflect taps inside current window
     this.tapCd = 0;              // spam window frames remaining
     this.defLock = 0;            // guard-jam frames remaining
-    this.ph = 0;                 // legacy bob phase
+    this.ph = 0;                 // bob phase
     this.animT = 0;              // animation clock
+    this.moveDustT = 0;          // footstep dust throttle
     this.moving = false;
     this.revFx = 0;              // ember-return visual
   }
@@ -85,11 +125,15 @@ export class Player {
 /* ------------------------------------------------------------------ */
 /* Enemy                                                               */
 /* ------------------------------------------------------------------ */
+let _nextEnemyId = 1;
+
 export class Enemy {
   constructor(kind, x, y){
-    const t = TYPES[kind];
+    const t = TYPES[kind] || TYPES.foot;
+    this.id = _nextEnemyId++;
     this.k = kind;
     this.name = t.name;
+    this.role = t.role;
     this.x = x;
     this.y = y;
     this.sx = x;
@@ -97,27 +141,36 @@ export class Enemy {
     this.hp = t.hp;
     this.mhp = t.hp;
     this.po = 0;
+    this.poResist = t.poResist;
+    this.poRegen = t.poRegen;
+    this.poRegenDelay = 0;
     this.rg = t.rg;
     this.s = t.s;
     this.sc = t.sc;
+    this.rec = t.rec;
     this.fa = Math.PI;           // facing
     this.lk = Math.PI;           // aim / attack line
     this.wa = Math.PI;           // weapon angle (fallback renderer)
-    this.st = 'i';               // i idle | a approach | t telegraph | r recover | s staggered | d dead
+    this.st = AI_STATE.IDLE;     // i | a | p | t | r | s | d
     this.tm = 0;                 // timer inside state
     this.du = 0;                 // telegraph duration
     this.at = '';                // current attack id
+    this.lastAttack = '';
     this.cd = 55 + Math.random() * 50;
     this.ph = Math.random() * 100;
     this.animT = Math.random() * 100;
     this.pips = kind === 'boss' ? 2 : 1;
     this.dead = false;
+    this.deathT = 0;             // fade-out death animation frames remaining
     this.counted = false;
     this.deathT = 0;
     this.flash = 0;
+    this.staggerKick = 0;        // micro knockback impulse on hit
+    this.staggerAng = 0;
     this.jx = 0;
     this.moving = false;
     this.combo = 0;              // follow-up standard attacks queued
+    this.doubleSweep = false;    // boss phase 2 chained sweep
     this.strafe = Math.random() < 0.5 ? 1 : -1;
     this.strafeT = 60 + Math.random() * 90;
     this.phase = 1;              // boss phase (1 | 2)
@@ -134,8 +187,8 @@ export class Particle {
   constructor(x, y, kind, color, life, vx, vy, vz, size){
     this.x = x;
     this.y = y;
-    this.z = 26;
-    this.kind = kind;   // spark | blood | ember | smoke | ring
+    this.z = kind === 'smoke' || kind === 'dust' ? 4 : 26;
+    this.kind = kind;   // spark | blood | ember | smoke | dust | ring
     this.color = color;
     this.life = 0;
     this.maxLife = life;
@@ -152,12 +205,12 @@ export class Particle {
     this.y += this.vy;
     this.rot += this.rotSp;
     this.z += this.vz;
-    this.vz -= this.kind === 'ember' || this.kind === 'smoke' ? 0.05 : 0.24;
-    this.vx *= 0.96;
-    this.vy *= 0.96;
+    this.vz -= (this.kind === 'ember' || this.kind === 'smoke' || this.kind === 'dust') ? 0.04 : 0.24;
+    this.vx *= this.kind === 'dust' ? 0.92 : 0.96;
+    this.vy *= this.kind === 'dust' ? 0.92 : 0.96;
     if (this.z < 0) {
       this.z = 0;
-      this.vz *= -0.28;
+      this.vz *= -0.25;
       this.vx *= 0.55;
       this.vy *= 0.55;
     }

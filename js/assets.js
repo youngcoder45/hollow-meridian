@@ -12,7 +12,7 @@
  * If any sprite image fails to load the game keeps running with the
  * procedural fallback figures in render.js.
  */
-import { SPRITE_SHEETS } from './sprite-manifest.js';
+import { SPRITE_SHEETS, ANIMATED_ASSETS } from './sprite-manifest.js';
 
 const PI2 = Math.PI * 2;
 
@@ -36,6 +36,7 @@ export class Assets {
     this.trees = [];            // baked maple tree canvases
     this.raw = {};              // loaded sprite sheet images by name
     this.tinted = {};           // recoloured sheet canvases
+    this.animatedRevenant = null;
     this.loaded = false;
     this.spritesReady = false;
     this.tintCfg = TINTS;
@@ -53,6 +54,7 @@ export class Assets {
     for (const name of Object.keys(SPRITE_SHEETS)) {
       jobs.push(this.loadImage(name, SPRITE_SHEETS[name].url));
     }
+    jobs.push(this.loadAnimated());
 
     let done = 0;
     const tick = () => {
@@ -67,11 +69,6 @@ export class Assets {
     return this.spritesReady;
   }
 
-  /* Backwards-compatible alias used by older entry points. */
-  loadSprites(onProgress){
-    return this.load(onProgress);
-  }
-
   loadImage(name, url){
     return new Promise((resolve, reject) => {
       const img = new Image();
@@ -81,7 +78,16 @@ export class Assets {
     });
   }
 
-  /* Bake recoloured sheets for every enemy archetype before play starts. */
+  loadAnimated(){
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => { this.animatedRevenant = img; resolve(img); };
+      img.onerror = () => reject(new Error('Failed to load animated sprite'));
+      img.src = ANIMATED_ASSETS.revenant;
+    });
+  }
+
+  /* Bake recoloured sheets for legacy shared enemy sheets before play starts. */
   bakeTints(){
     const needed = {
       steel:   ['villain_idle', 'villain_attack'],

@@ -58,14 +58,30 @@ try {
   assert.equal(await page.locator('#controls').evaluate(el => el.classList.contains('hidden')), false);
   await page.click('#btnControls');
 
+  // Records modal opens and closes.
+  await page.click('#btnRecords');
+  assert.equal(await page.locator('#recordsModal').isVisible(), true);
+  await page.click('#btnCloseRecords');
+  assert.equal(await page.locator('#recordsModal').isVisible(), false);
+
+  // Tutorial and practice modes start from the menu.
+  await page.click('#btnTutorial');
+  await page.waitForFunction(() => window.__hm.world.mode === 'tutorial');
+  assert.equal(await page.locator('#tutorialCard').isVisible(), true);
+  await page.evaluate(() => window.__hm.showMenu());
+  await page.click('#btnPractice');
+  await page.waitForFunction(() => window.__hm.world.mode === 'practice');
+  assert.equal(await page.locator('#practiceBar').isVisible(), true);
+  await page.evaluate(() => window.__hm.showMenu());
+
   // Start the run.
   await page.click('#btnStart');
   await page.waitForFunction(() => window.__hm.world.state === 'PLAYING');
   await page.waitForTimeout(400);
   assert.equal(await page.locator('#menu').evaluate(el => el.classList.contains('hidden')), true);
   assert.equal(await page.locator('#hud').evaluate(el => el.classList.contains('hidden')), false);
-  assert.equal(await page.locator('#wave').textContent(), 'Wave 1 of 4');
-  assert.equal(await page.locator('#goStats').isVisible(), false);
+  assert.equal(await page.locator('#wave').textContent(), 'Wave 1 / 4');
+  assert.equal(await page.locator('#gameover').isVisible(), false);
 
   // Shift hop works and both timers expire.
   await page.keyboard.down('Shift');
@@ -132,8 +148,9 @@ try {
 
   // R returns to menu from the end screen.
   await page.evaluate(() => { window.__hm.world.state = 'VICTORY'; });
-  await page.waitForTimeout(80);
+  await page.waitForTimeout(120);
   assert.equal(await page.locator('#gameover').isVisible(), true);
+  assert.ok((await page.locator('#endWave').textContent()).length > 0, 'end screen shows run stats');
   await page.keyboard.press('R');
   await page.waitForFunction(() => window.__hm.state === 'MENU');
   assert.equal(await page.locator('#menu').isVisible(), true);

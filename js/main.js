@@ -1,14 +1,55 @@
 /**
  * Hollow Meridian — main entry.
- * Wires audio, input, world simulation and renderer together, runs the
- * game loop and drives the DOM overlays (menu, HUD, game over, settings).
+ * Wires audio, input, assets, world simulation, renderer, tutorial/practice
+ * modes, records/achievements, extended accessibility settings, and key remapping.
  */
 import { Audio } from './audio.js';
-import { Input } from './input.js';
+import { Input, formatKey } from './input.js';
 import { Assets } from './assets.js';
-import { World } from './world.js';
+import { World, MAX_WAVES } from './world.js';
 import { Renderer } from './render.js';
-import { loadSettings, saveSettings, SET } from './settings.js';
+import {
+  loadSettings,
+  saveSettings,
+  resetSettings,
+  resetBindings,
+  SET
+} from './settings.js';
+import {
+  ACHIEVEMENTS,
+  loadUnlockedAchievements,
+  loadRecords,
+  isTutorialDone
+} from './progression.js';
+
+const HEART_SVG = (full) => `
+  <svg class="heart ${full ? 'full' : 'empty'}" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
+      fill="${full ? '#d83a2c' : 'rgba(20, 14, 12, 0.7)'}"
+      stroke="${full ? '#f5b96b' : '#7b6a58'}"
+      stroke-width="1.6"/>
+  </svg>
+`;
+
+const REMAP_ACTIONS = [
+  ['up', 'Move Up'],
+  ['down', 'Move Down'],
+  ['left', 'Move Left'],
+  ['right', 'Move Right'],
+  ['dodge', 'Dodge / Counter'],
+  ['hop', 'Sweep Hop'],
+  ['shock', 'Shockwave'],
+  ['pause', 'Pause']
+];
+
+const fmtTime = (frames) => {
+  const secs = Math.max(0, Math.floor(frames / 60));
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+};
+
+const padScore = (n) => String(Math.max(0, Math.round(n))).padStart(5, '0');
 
 export class Game {
   constructor(){
@@ -17,189 +58,353 @@ export class Game {
 
     this.assets = new Assets();
     this.renderer = new Renderer(this.canvas, this.assets);
-    this.world = new World(this.canvas.clientWidth, this.canvas.clientHeight);
+    this.world = new World(this.canvas.clientWidth || window.innerWidth, this.canvas.clientHeight || window.innerHeight);
 
-    this.state = 'MENU'; // MENU | PLAYING (world handles GAMEOVER / VICTORY)
+    this.state = 'MENU'; // MENU | PLAYING
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this._lastRev = -1;
+    this._lastEm = -1;
+    this._lastWave = -1;
+    this._lastPips = -1;
+    this._lastEndShown = false;
+    this._listeningAction = null;
     this.ready = false;
-    this.menuTime = 0;
-    this.menuCam = { x: 0, y: 40, z: 1.25, ky: 0.62 };
 
-    loadSettings();
-    Audio.mute = !!SET.mute;
-    Audio.setVolume(SET.vol);
-
-    this.bindUI();
-    this.syncSettingsUI();
-
+    this.resize();
     window.addEventListener('resize', () => this.resize());
 
     this.canvas.addEventListener('mousemove', e => {
       const r = this.canvas.getBoundingClientRect();
       Input.handleMouseMove(r, e.clientX, e.clientY);
     });
-    this.canvas.addEventListener('mousedown', e => Input.handleMouseBtn(e.button, true));
-    this.canvas.addEventListener('mouseup', e => Input.handleMouseBtn(e.button, false));
 
-    // Global keyboard shortcuts.
+    this.menuTime = 0;
+    this.menuCam = { x: 40, y: 20, z: 1.08, ky: 0.66 };
+
+    loadSettings();
+    Audio.mute = !!SET.mute;
+    this.bindUI();
+    this.syncMenuBadges();
+    this.syncKeybindLabels();
+
     window.addEventListener('keydown', e => {
-      if (e.code === 'KeyR' && this.state === 'PLAYING' &&
-          (this.world.state === 'GAMEOVER' || this.world.state === 'VICTORY')){
-        e.preventDefault();
-        this.showMenu();
-        return;
-      }
-      if ((e.code === 'Escape' || e.code === 'KeyP') && this.state === 'PLAYING' &&
-          this.world.state === 'PLAYING'){
-        e.preventDefault();
+      if (this._listeningAction) return;
+      const pauseCode = (SET.bindings && SET.bindings.pause) || 'Escape';
+      if ((e.code === pauseCode || e.code === 'Escape' || e.code === 'KeyP') &&
+          this.state === 'PLAYING' && this.world.state === 'PLAYING'){
         if (!this.world.paused) this.togglePause();
         else this.closeSettings();
+      } else if (e.code === 'KeyR' && this.state === 'PLAYING' &&
+          (this.world.state === 'GAMEOVER' || this.world.state === 'VICTORY')){
+        this.showMenu();
       }
     });
 
-    this.last = performance.now();
-    this.init();
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.state === 'PLAYING' && this.world.state === 'PLAYING' && !this.world.paused) {
+        this.openSettings(true);
+      }
+    });
+
+    this.boot();
   }
 
-  async init(){
-    try {
-      await this.assets.load();
-    } catch (error) {
-      console.warn('Failed to load all assets, using procedural fallback:', error);
-    }
-    this.ready = true;
-    this.resize();
+  async boot(){
+    const loadPromise = this.assets.load();
     this.last = performance.now();
     requestAnimationFrame(t => this.loop(t));
+    try {
+      await loadPromise;
+    } catch (error) {
+      console.warn('Some sprite assets failed to load, using fallback figures:', error);
+    }
+    this.ready = true;
   }
 
   resize(){
     const r = this.canvas.getBoundingClientRect();
-    this.w = r.width || window.innerWidth || 1280;
-    this.h = r.height || window.innerHeight || 720;
+    this.w = r.width || window.innerWidth;
+    this.h = r.height || window.innerHeight;
     this.renderer.resize(this.w, this.h, this.dpr);
     this.world.w = this.w;
     this.world.h = this.h;
   }
 
-  syncSettingsUI(){
-    const sVol = document.getElementById('s_vol');
-    const sZoom = document.getElementById('s_zoom');
-    const sShake = document.getElementById('s_shake');
-    const sAtm = document.getElementById('s_atm');
-    const sDmg = document.getElementById('s_dmg');
-    const sDiff = document.getElementById('s_diff');
-    sVol.value = SET.vol * 100;
-    sZoom.value = SET.zoom * 100;
-    sShake.value = String(SET.shake);
-    sAtm.value = String(SET.atm);
-    sDmg.value = String(SET.dmg);
-    sDiff.value = String(SET.diff);
+  syncSoundLabels(){
+    const menuBtn = document.getElementById('btnSound');
+    const hudBtn = document.getElementById('btnSoundHud');
+    if (menuBtn) menuBtn.textContent = 'Sound: ' + (Audio.mute ? 'Off' : 'On');
+    if (hudBtn) hudBtn.textContent = Audio.mute ? 'Muted' : 'Sound';
+  }
+
+  syncMenuBadges(){
+    const tutBadge = document.getElementById('tutBadge');
+    if (tutBadge) tutBadge.classList.toggle('hidden', !isTutorialDone());
+  }
+
+  syncKeybindLabels(){
+    const b = SET.bindings || {};
+    const mv = `${formatKey(b.up)}${formatKey(b.left)}${formatKey(b.down)}${formatKey(b.right)}`;
+    const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+    setText('kbdMove', mv);
+    setText('kbdDodge', formatKey(b.dodge));
+    setText('kbdHop', formatKey(b.hop));
+    setText('kbdShock', formatKey(b.shock));
+    setText('abKeyQ', formatKey(b.shock));
+  }
+
+  renderRemapGrid(){
+    const grid = document.getElementById('remapGrid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    REMAP_ACTIONS.forEach(([action, label]) => {
+      const row = document.createElement('div');
+      row.className = 'remap-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = label;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'remap-btn' + (this._listeningAction === action ? ' listening' : '');
+      btn.textContent = this._listeningAction === action ? 'Press key...' : formatKey(SET.bindings[action]);
+      btn.onclick = () => {
+        this._listeningAction = action;
+        this.renderRemapGrid();
+        Input.captureNextKey(code => {
+          this._listeningAction = null;
+          if (code) {
+            SET.bindings[action] = code;
+            saveSettings();
+            this.syncKeybindLabels();
+            if (Audio.uiClick) Audio.uiClick();
+          }
+          this.renderRemapGrid();
+        });
+      };
+      row.appendChild(lbl);
+      row.appendChild(btn);
+      grid.appendChild(row);
+    });
+  }
+
+  syncSettingsInputs(){
+    document.getElementById('s_vol').value = Math.round(SET.vol * 100);
+    document.getElementById('s_music').value = Math.round(SET.musicVol * 100);
+    document.getElementById('s_sfx').value = Math.round(SET.sfxVol * 100);
+    document.getElementById('s_zoom').value = Math.round(SET.zoom * 100);
+    document.getElementById('s_particles').value = Math.round(SET.particles * 100);
+    document.getElementById('s_shake').value = String(SET.shake);
+    document.getElementById('s_atm').value = String(SET.atm);
+    document.getElementById('s_dmg').value = String(SET.dmg);
+    document.getElementById('s_redMotion').value = String(SET.reducedMotion);
+    document.getElementById('s_redFlash').value = String(SET.reducedFlash);
+    document.getElementById('s_diff').value = String(SET.diff);
     document.getElementById('volVal').textContent = Math.round(SET.vol * 100) + '%';
+    document.getElementById('musicVal').textContent = Math.round(SET.musicVol * 100) + '%';
+    document.getElementById('sfxVal').textContent = Math.round(SET.sfxVol * 100) + '%';
     document.getElementById('zoomVal').textContent = Math.round(SET.zoom * 100) + '%';
-    document.getElementById('btnSound').textContent = 'Sound: ' + (SET.mute ? 'Off' : 'On');
+    document.getElementById('partVal').textContent = Math.round(SET.particles * 100) + '%';
+    this.renderRemapGrid();
+    this.syncKeybindLabels();
+  }
+
+  openRecords(){
+    const rec = loadRecords();
+    const unlocked = new Set(loadUnlockedAchievements());
+    document.getElementById('recBestScore').textContent = (rec.bestScore || 0).toLocaleString();
+    document.getElementById('recBestGrade').textContent = rec.bestGrade || '—';
+    document.getElementById('recWins').textContent = `${rec.victories || 0} / ${rec.totalRuns || 0}`;
+    document.getElementById('recBestStreak').textContent = `${rec.bestStreak || 0}×`;
+    document.getElementById('recPerfStreak').textContent = String(rec.bestPerfectStreak || 0);
+    document.getElementById('recKills').textContent = String(rec.totalKills || 0);
+
+    const grid = document.getElementById('achGrid');
+    grid.innerHTML = '';
+    ACHIEVEMENTS.forEach(a => {
+      const card = document.createElement('div');
+      card.className = 'ach-card' + (unlocked.has(a.id) ? ' unlocked' : '');
+      const title = document.createElement('strong');
+      title.textContent = (unlocked.has(a.id) ? '★ ' : '☆ ') + a.title;
+      const desc = document.createElement('span');
+      desc.textContent = a.desc;
+      card.appendChild(title);
+      card.appendChild(desc);
+      grid.appendChild(card);
+    });
+    document.getElementById('recordsModal').classList.remove('hidden');
   }
 
   bindUI(){
-    document.querySelectorAll('button').forEach(b => {
-      b.addEventListener('click', () => Audio.uiClick());
-    });
-
-    document.getElementById('btnStart').onclick = () => this.start();
+    document.getElementById('btnStart').onclick = () => this.start('standard');
+    document.getElementById('btnTutorial').onclick = () => this.start('tutorial');
+    document.getElementById('btnPractice').onclick = () => {
+      const sel = document.getElementById('pracEnemy');
+      this.start('practice', sel ? sel.value : 'foot');
+    };
+    document.getElementById('btnRecords').onclick = () => this.openRecords();
+    document.getElementById('btnCloseRecords').onclick = () => {
+      document.getElementById('recordsModal').classList.add('hidden');
+    };
     document.getElementById('btnControls').onclick = () => {
-      const c = document.getElementById('controls');
-      c.classList.toggle('hidden');
-      document.getElementById('btnControls').setAttribute('aria-expanded', String(!c.classList.contains('hidden')));
+      document.getElementById('controls').classList.toggle('hidden');
     };
 
-    const snd = document.getElementById('btnSound');
-    snd.onclick = () => {
+    const toggleMute = () => {
       Audio.setMute(!Audio.mute);
-      snd.textContent = 'Sound: ' + (Audio.mute ? 'Off' : 'On');
       saveSettings();
-      if (!Audio.mute) Audio.uiClick();
+      this.syncSoundLabels();
     };
+    document.getElementById('btnSound').onclick = toggleMute;
+    document.getElementById('btnSoundHud').onclick = toggleMute;
+    document.getElementById('btnPauseHud').onclick = () => this.togglePause();
+
+    document.getElementById('abilityQ').onclick = () => {
+      this.world.triggerShockwave(Audio);
+    };
+
+    // Tutorial & Practice controls
+    document.getElementById('btnSkipTut').onclick = () => {
+      this.world.tutorial.skip();
+      this.showMenu();
+    };
+    document.getElementById('pracEnemy').onchange = (e) => {
+      if (this.world.mode === 'practice') {
+        this.world.spawnPracticeEnemy(e.target.value);
+      }
+    };
+    document.getElementById('btnPracReset').onclick = () => {
+      if (this.world.mode === 'practice') {
+        this.world.spawnPracticeEnemy(document.getElementById('pracEnemy').value);
+      }
+    };
+    document.getElementById('btnPracExit').onclick = () => this.showMenu();
+
+    document.getElementById('btnPlayAgain').onclick = () => this.start('standard');
     document.getElementById('btnRestart').onclick = () => this.showMenu();
 
-    const sVol = document.getElementById('s_vol');
-    const sZoom = document.getElementById('s_zoom');
-    const sShake = document.getElementById('s_shake');
-    const sAtm = document.getElementById('s_atm');
-    const sDmg = document.getElementById('s_dmg');
-    const sDiff = document.getElementById('s_diff');
-
+    // Settings panel
+    const ids = ['s_vol', 's_music', 's_sfx', 's_zoom', 's_particles', 's_shake', 's_atm', 's_dmg', 's_redMotion', 's_redFlash', 's_diff'];
     const applySettings = () => {
-      SET.vol = Math.max(0, Math.min(1, parseFloat(sVol.value) / 100 || 0));
-      SET.zoom = Math.max(0.7, Math.min(1.3, parseFloat(sZoom.value) / 100 || 1));
-      SET.shake = Number(sShake.value);
-      SET.atm = Number(sAtm.value);
-      SET.dmg = Number(sDmg.value);
-      SET.diff = Number(sDiff.value);
+      SET.vol = parseFloat(document.getElementById('s_vol').value) / 100;
+      SET.musicVol = parseFloat(document.getElementById('s_music').value) / 100;
+      SET.sfxVol = parseFloat(document.getElementById('s_sfx').value) / 100;
+      SET.zoom = parseFloat(document.getElementById('s_zoom').value) / 100;
+      SET.particles = parseFloat(document.getElementById('s_particles').value) / 100;
+      SET.shake = Number(document.getElementById('s_shake').value);
+      SET.atm = Number(document.getElementById('s_atm').value);
+      SET.dmg = Number(document.getElementById('s_dmg').value);
+      SET.reducedMotion = Number(document.getElementById('s_redMotion').value);
+      SET.reducedFlash = Number(document.getElementById('s_redFlash').value);
+      SET.diff = Number(document.getElementById('s_diff').value);
+
       document.getElementById('volVal').textContent = Math.round(SET.vol * 100) + '%';
+      document.getElementById('musicVal').textContent = Math.round(SET.musicVol * 100) + '%';
+      document.getElementById('sfxVal').textContent = Math.round(SET.sfxVol * 100) + '%';
       document.getElementById('zoomVal').textContent = Math.round(SET.zoom * 100) + '%';
-      Audio.setVolume(SET.vol);
+      document.getElementById('partVal').textContent = Math.round(SET.particles * 100) + '%';
+      Audio.syncGains();
       saveSettings();
     };
-
-    [sVol, sZoom, sShake, sAtm, sDmg, sDiff].forEach(el => {
-      el.addEventListener('input', applySettings);
-      el.addEventListener('change', applySettings);
+    ids.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('input', applySettings);
     });
+
+    document.getElementById('btnFullscreen').onclick = () => {
+      const doc = document;
+      if (!doc.fullscreenElement && doc.documentElement.requestFullscreen) {
+        doc.documentElement.requestFullscreen().catch(() => {});
+      } else if (doc.fullscreenElement && doc.exitFullscreen) {
+        doc.exitFullscreen().catch(() => {});
+      }
+    };
+    document.getElementById('btnResetKeys').onclick = () => {
+      this._listeningAction = null;
+      Input.cancelCapture();
+      resetBindings();
+      this.renderRemapGrid();
+      this.syncKeybindLabels();
+    };
+    document.getElementById('btnResetSettings').onclick = () => {
+      this._listeningAction = null;
+      Input.cancelCapture();
+      resetSettings();
+      this.syncSettingsInputs();
+      Audio.syncGains();
+    };
+
+    this.syncSettingsInputs();
+    this.syncSoundLabels();
 
     document.getElementById('btnSettings').onclick = () => this.openSettings(false);
     document.getElementById('rs').onclick = () => this.closeSettings();
     document.getElementById('rt').onclick = () => {
+      const mode = this.world.mode;
+      const pk = this.world.practiceKind;
       this.closeSettings();
-      this.world.reset();
-      this.state = 'PLAYING';
-      this.updateHUD();
+      this.start(mode, pk);
     };
-    document.getElementById('qt').onclick = () => {
-      this.closeSettings();
-      this.showMenu();
-    };
+    document.getElementById('qt').onclick = () => { this.closeSettings(); this.showMenu(); };
   }
 
-  start(){
+  start(mode = 'standard', practiceKind = 'foot'){
     Audio.init();
-    Audio.setMute(!!SET.mute);
     this.state = 'PLAYING';
-    this.world.reset();
+    this.world.reset(mode, practiceKind);
+    this._lastRev = -1;
+    this._lastEm = -1;
+    this._lastWave = -1;
+    this._lastPips = -1;
+    this._lastEndShown = false;
+    Audio.setBossIntensity(false);
+    Audio.waveStart();
     document.getElementById('menu').classList.add('hidden');
     document.getElementById('controls').classList.add('hidden');
-    document.getElementById('btnControls').setAttribute('aria-expanded', 'false');
+    document.getElementById('recordsModal').classList.add('hidden');
     document.getElementById('hud').classList.remove('hidden');
     document.getElementById('gameover').classList.add('hidden');
-    document.getElementById('pm').classList.add('hidden');
+    document.getElementById('tutorialCard').classList.toggle('hidden', mode !== 'tutorial');
+    document.getElementById('practiceBar').classList.toggle('hidden', mode !== 'practice');
     this.updateHUD();
   }
 
   showMenu(){
     this.state = 'MENU';
-    this.world.toMenu();
+    this.world.state = 'MENU';
+    this.world.tutorial.stop();
+    this._listeningAction = null;
+    Input.cancelCapture();
+    Audio.setBossIntensity(false);
     document.getElementById('gameover').classList.add('hidden');
     document.getElementById('hud').classList.add('hidden');
+    document.getElementById('recordsModal').classList.add('hidden');
     document.getElementById('menu').classList.remove('hidden');
     document.getElementById('controls').classList.add('hidden');
-    document.getElementById('btnControls').setAttribute('aria-expanded', 'false');
     document.getElementById('pm').classList.add('hidden');
+    document.getElementById('tutorialCard').classList.add('hidden');
+    document.getElementById('practiceBar').classList.add('hidden');
+    this.world.player.reset();
+    this.world.enemies = [];
+    this.world.hazards = [];
+    this.world.particles = [];
+    this.world.paused = false;
+    this.syncMenuBadges();
   }
 
   openSettings(inGame){
     const pm = document.getElementById('pm');
     pm.classList.remove('hidden');
+    this.syncSettingsInputs();
     document.getElementById('rt').style.display = inGame ? '' : 'none';
     document.getElementById('qt').style.display = inGame ? '' : 'none';
     document.getElementById('rs').textContent = inGame ? 'Resume' : 'Back';
     this.world.paused = inGame;
-    if (inGame) Audio.pause();
   }
 
   closeSettings(){
-    const wasPaused = this.world.paused;
+    this._listeningAction = null;
+    Input.cancelCapture();
     document.getElementById('pm').classList.add('hidden');
     this.world.paused = false;
-    if (wasPaused) Audio.resume();
   }
 
   togglePause(){
@@ -208,84 +413,191 @@ export class Game {
   }
 
   loop(now){
-    const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
+    const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
-    if (!this.ready) {
-      requestAnimationFrame(t => this.loop(t));
-      return;
-    }
 
-    if (this.state === 'MENU'){
+    if (this.state === 'MENU') {
       this.menuTime += dt * 60;
-      const drift = Math.sin(this.menuTime * 0.0012) * 50;
-      this.menuCam.x = drift;
-      this.menuCam.y = 40 + Math.cos(this.menuTime * 0.0008) * 20;
+      this.menuCam.x = 40 + Math.sin(this.menuTime * 0.008) * 32;
+      this.menuCam.y = 20 + Math.cos(this.menuTime * 0.006) * 16;
       this.renderer.drawAttractor(this.menuTime, this.menuCam);
     } else {
       this.world.update(Input, Audio);
-      this.renderer.draw(this.world, Input);
+      this.renderer.draw(this.world);
       this.updateHUD();
     }
 
-    // Capture edge state after this frame so events between frames are seen.
     Input.update();
     requestAnimationFrame(t => this.loop(t));
   }
 
   updateHUD(){
-    const P = this.world.player;
-    document.getElementById('barHp').style.width = Math.max(0, P.hp) / P.maxHp * 100 + '%';
-    document.getElementById('barPo').style.width = Math.max(0, P.po) / 100 * 100 + '%';
+    const W = this.world;
+    const P = W.player;
 
-    const el = document.getElementById('emblems');
-    el.innerHTML = '';
-    for (let i = 0; i < 6; i++){
-      const b = document.createElement('div');
-      b.className = 'emblem' + (i < P.em ? ' filled' : '');
-      el.appendChild(b);
+    // Health bar + numeric value
+    const hpClamped = Math.max(0, Math.round(P.hp));
+    const hpBar = document.querySelector('.bar.health');
+    document.getElementById('barHp').style.width = (hpClamped / P.maxHp * 100) + '%';
+    document.getElementById('valHp').textContent = `${hpClamped}/${P.maxHp}`;
+    hpBar.classList.toggle('low', hpClamped > 0 && hpClamped < 30);
+
+    // Posture bar + broken label
+    const poClamped = Math.max(0, Math.min(100, Math.round(P.po)));
+    document.getElementById('barPo').style.width = (P.stun > 0 ? 100 : poClamped) + '%';
+    const labelPo = document.getElementById('labelPo');
+    if (P.stun > 0) {
+      labelPo.textContent = 'Posture Broken';
+      labelPo.classList.add('broken');
+      document.getElementById('valPo').textContent = 'STUN';
+    } else {
+      labelPo.textContent = 'Posture';
+      labelPo.classList.remove('broken');
+      document.getElementById('valPo').textContent = `${poClamped}%`;
     }
 
-    const res = document.getElementById('resurrect');
-    res.innerHTML = '';
-    for (let i = 0; i < 3; i++){
-      const c = document.createElement('div');
-      c.className = 'charge' + (i < P.rev ? ' lit' : '');
-      res.appendChild(c);
+    // Lives rendered as crisp SVG hearts
+    if (P.rev !== this._lastRev) {
+      const res = document.getElementById('resurrect');
+      let html = '';
+      for (let i = 0; i < 3; i++) html += HEART_SVG(i < P.rev);
+      res.innerHTML = html;
+      document.getElementById('livesCount').textContent = `${P.rev}/3`;
+      if (this._lastRev !== -1 && !SET.reducedMotion) {
+        const idx = Math.max(0, Math.min(2, P.rev > this._lastRev ? P.rev - 1 : P.rev));
+        const heart = res.children[idx];
+        if (heart) {
+          heart.classList.add('pulse');
+          setTimeout(() => heart.classList.remove('pulse'), 220);
+        }
+      }
+      this._lastRev = P.rev;
+    }
+
+    // Spirit emblems
+    if (P.em !== this._lastEm) {
+      const el = document.getElementById('emblems');
+      el.innerHTML = '';
+      for (let i = 0; i < 6; i++) {
+        const b = document.createElement('div');
+        b.className = 'emblem' + (i < P.em ? ' filled' : '');
+        el.appendChild(b);
+      }
+      document.getElementById('valEm').textContent = `${P.em}/6`;
+      this._lastEm = P.em;
     }
 
     const q = document.getElementById('abilityQ');
     q.className = 'ability' + (P.em >= 2 ? ' ready' : '');
-    const waveEl = document.getElementById('wave');
-    waveEl.textContent = `Wave ${Math.min(4, this.world.wave + 1)} of 4`;
 
-    const boss = this.world.enemies.find(e => e.k === 'boss' && !e.dead);
+    // Top-center scoreboard & wave progress
+    const kicker = document.getElementById('scoreKicker');
+    kicker.textContent = W.mode === 'tutorial' ? 'Training' : (W.mode === 'practice' ? 'Practice' : 'Score');
+    document.getElementById('scoreVal').textContent = padScore(W.score || 0);
+    document.getElementById('bestVal').textContent = padScore(W.bestScore || 0);
+    const waveDisplay = Math.min(MAX_WAVES, W.wave + 1);
+    document.getElementById('wave').textContent = W.mode === 'tutorial'
+      ? `Lesson ${Math.min(9, W.tutorial.stepIdx + 1)} / 9`
+      : (W.mode === 'practice' ? 'Dojo Sparring' : `Wave ${waveDisplay} / ${MAX_WAVES}`);
+    if (waveDisplay !== this._lastWave) {
+      const wp = document.getElementById('wavePips');
+      wp.innerHTML = '';
+      for (let i = 1; i <= MAX_WAVES; i++) {
+        const d = document.createElement('span');
+        d.className = 'wave-pip' + (i < waveDisplay ? ' done' : (i === waveDisplay ? ' current' : ''));
+        wp.appendChild(d);
+      }
+      this._lastWave = waveDisplay;
+    }
+    document.getElementById('hudTime').textContent = fmtTime(W.S.t);
+    const aliveCount = W.enemies.filter(e => !e.dead || e.reviveT > 0).length;
+    document.getElementById('hudFoes').textContent = aliveCount === 1 ? '1 foe' : `${aliveCount} foes`;
+
+    // Top-right combat tally
+    document.getElementById('stKills').textContent = W.kills;
+    document.getElementById('stDeflects').textContent = W.S.df;
+    document.getElementById('stPerfect').textContent = W.S.pf;
+    document.getElementById('stCounters').textContent = W.S.cn;
+    document.getElementById('stStreak').textContent = `${W.combo || 0}×`;
+
+    // Boss bar + music intensity sync
+    const boss = W.enemies.find(e => e.k === 'boss' && !e.dead);
     const bossDOM = document.getElementById('boss');
-    if (boss){
+    Audio.setBossIntensity(!!boss);
+    if (boss) {
       bossDOM.classList.remove('hidden');
-      waveEl.style.display = 'none';
-      document.getElementById('bossName').textContent = 'Matsuri, the Lantern Duelist';
-      document.getElementById('barBossHp').style.width = Math.max(0, boss.hp) / boss.mhp * 100 + '%';
-      document.getElementById('barBossPo').style.width = Math.max(0, boss.po) / 100 * 100 + '%';
-      const pips = document.getElementById('bossPips');
-      pips.innerHTML = '';
-      for (let i = 0; i < 2; i++){
-        const p = document.createElement('div');
-        p.className = 'pip' + (i < boss.pips ? ' lit' : '');
-        pips.appendChild(p);
+      document.getElementById('bossName').textContent = boss.name || 'Matsuri, the Lantern Duelist';
+      document.getElementById('bossPhase').textContent = boss.phase === 2 ? 'Phase II' : 'Phase I';
+      const bhp = Math.max(0, Math.round(boss.hp));
+      document.getElementById('barBossHp').style.width = (bhp / boss.mhp * 100) + '%';
+      document.getElementById('barBossPo').style.width = (Math.max(0, boss.po) / 100 * 100) + '%';
+      document.getElementById('valBossHp').textContent = `${bhp} / ${boss.mhp}`;
+      if (boss.pips !== this._lastPips) {
+        const pips = document.getElementById('bossPips');
+        pips.innerHTML = '';
+        for (let i = 0; i < 2; i++) {
+          const p = document.createElement('div');
+          p.className = 'pip' + (i < boss.pips ? ' lit' : '');
+          pips.appendChild(p);
+        }
+        this._lastPips = boss.pips;
       }
     } else {
       bossDOM.classList.add('hidden');
-      waveEl.style.display = '';
+      this._lastPips = -1;
     }
 
-    if (this.world.state === 'GAMEOVER' || this.world.state === 'VICTORY'){
+    // Score toast
+    const toast = document.getElementById('scoreToast');
+    toast.classList.toggle('boss-active', !!boss);
+    if (W.lastScoreT > 0 && W.lastScoreGain > 0 && W.state === 'PLAYING' && W.mode === 'standard') {
+      toast.classList.remove('hidden');
+      document.getElementById('toastPts').textContent = `+${W.lastScoreGain}`;
+      document.getElementById('toastLabel').textContent = W.lastScoreLabel || '';
+      document.getElementById('toastChain').textContent = W.combo >= 3 ? `${W.combo}× chain` : '';
+    } else {
+      toast.classList.add('hidden');
+    }
+
+    // Live tutorial prompt update
+    if (W.mode === 'tutorial') {
+      const card = document.getElementById('tutorialCard');
+      const cur = W.tutorial.current();
+      if (cur) {
+        card.classList.remove('hidden');
+        document.getElementById('tutStepNum').textContent = `Lesson ${cur.index} / 9`;
+        document.getElementById('tutTitle').textContent = cur.title;
+        document.getElementById('tutPrompt').textContent = cur.prompt;
+        document.getElementById('tutGoal').textContent = W.tutorial.goalText();
+      } else if (W.tutorial.done) {
+        document.getElementById('tutStepNum').textContent = 'Complete';
+        document.getElementById('tutTitle').textContent = 'Ready for the Hunt';
+        document.getElementById('tutPrompt').textContent = 'All 9 combat lessons mastered. Progress has been saved.';
+        document.getElementById('tutGoal').textContent = 'Click Skip Tutorial (or wait) to return';
+        document.getElementById('btnSkipTut').textContent = 'Finish';
+      }
+    }
+
+    // Live achievement toast
+    const achEl = document.getElementById('achToast');
+    if (W.achToast && W.achToastT > 0) {
+      achEl.classList.remove('hidden');
+      document.getElementById('achToastTitle').textContent = W.achToast.title;
+      document.getElementById('achToastDesc').textContent = W.achToast.desc;
+    } else {
+      achEl.classList.add('hidden');
+    }
+
+    // Game over / Victory modal (populate once per run end)
+    if ((W.state === 'GAMEOVER' || W.state === 'VICTORY') && !this._lastEndShown) {
+      this._lastEndShown = true;
       const go = document.getElementById('gameover');
       go.classList.remove('hidden');
       document.getElementById('hud').classList.add('hidden');
       const title = document.getElementById('goTitle');
       const sub = document.getElementById('goSub');
       const hint = document.getElementById('goHint');
-      if (this.world.state === 'VICTORY'){
+      if (W.state === 'VICTORY') {
         title.textContent = '勝';
         title.className = 'big win';
         sub.textContent = 'The Lantern Duelist is slain.';
@@ -294,27 +606,45 @@ export class Game {
         title.className = 'big';
         sub.textContent = 'You fell.';
       }
-      hint.textContent = 'Press R to return to the menu.';
 
-      const S = this.world.S;
-      const total = Math.floor(S.t / 60);
-      const mm = String(Math.floor(total / 60)).padStart(2, '0');
-      const ss = String(total % 60).padStart(2, '0');
-      const ac = S.swings ? Math.min(100, Math.round(S.hits / S.swings * 100)) : 0;
-      document.getElementById('goStats').innerHTML =
-        `<div><span>Time</span><b>${mm}:${ss}</b></div>` +
-        `<div><span>Slain</span><b>${this.world.kills}</b></div>` +
-        `<div><span>Deflects</span><b>${S.df} (${S.pf} perfect)</b></div>` +
-        `<div><span>Deathblows</span><b>${S.db}</b></div>` +
-        `<div><span>Counters</span><b>${S.cn}</b></div>` +
-        `<div><span>Dodges</span><b>${S.dg}</b></div>` +
-        `<div><span>Damage taken</span><b>${S.taken}</b></div>` +
-        `<div><span>Accuracy</span><b>${ac}%</b></div>`;
+      const gradeInfo = (W.lastRunResult && W.lastRunResult.gradeInfo) || { grade: 'D', rating: 0 };
+      document.getElementById('endGrade').textContent = gradeInfo.grade;
+      document.getElementById('endRating').textContent = `${gradeInfo.rating}/100`;
+      document.getElementById('endScore').textContent = (W.score || 0).toLocaleString();
+      document.getElementById('endBest').textContent = (W.bestScore || 0).toLocaleString();
+      document.getElementById('endNewBest').classList.toggle('hidden', !W.isNewBest || !(W.score > 0));
+      document.getElementById('endTime').textContent = fmtTime(W.S.t);
+      document.getElementById('endWave').textContent = `${Math.min(MAX_WAVES, W.wave + 1)}/${MAX_WAVES}`;
+      document.getElementById('endKills').textContent = W.kills;
+      document.getElementById('endDeflects').textContent = W.S.df;
+      document.getElementById('endPerfect').textContent = W.S.pf;
+      document.getElementById('endDeathblows').textContent = W.S.db;
+      document.getElementById('endCounters').textContent = W.S.cn;
+      document.getElementById('endDamage').textContent = W.S.taken;
+      document.getElementById('endStreak').textContent = `${W.bestCombo || 0}×`;
+      const acc = W.S.swings ? Math.round((W.S.hits / W.S.swings) * 100) : 0;
+      document.getElementById('endAcc').textContent = `${acc}%`;
+
+      const newly = (W.lastRunResult && W.lastRunResult.newAchievements) || [];
+      const wrap = document.getElementById('endAchWrap');
+      const list = document.getElementById('endAchList');
+      list.innerHTML = '';
+      if (newly.length) {
+        wrap.classList.remove('hidden');
+        newly.forEach(a => {
+          const span = document.createElement('span');
+          span.className = 'end-ach-item';
+          span.textContent = `★ ${a.title}`;
+          list.appendChild(span);
+        });
+      } else {
+        wrap.classList.add('hidden');
+      }
+      hint.textContent = 'Press R to return to the menu.';
     }
   }
 }
 
-// Boot
 window.addEventListener('DOMContentLoaded', () => {
   window.__hm = new Game();
 });
