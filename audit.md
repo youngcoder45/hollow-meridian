@@ -1,152 +1,65 @@
-# Hollow Meridian — Re-Audit
+# Hollow Meridian audit
 
-Date: 2026-12-25  
-Repository: `~/Documents/game`  
-Previous audit: the repository did not start in Firefox and had no CI or project safeguards.
+**Reviewed December 26, 2026 at commit `80325fc`.** Hollow Meridian is a single-player Canvas game with four waves, one arena, a tutorial, a practice dojo, and one two-phase boss. It runs in the browser, stores settings and records locally, and ships as a static site. This audit assumes one player on a desktop with a keyboard and mouse.
 
-## 1. Current status
+## Firefox results
 
-**The game now runs and is playable in Firefox.** All critical startup blockers and the combat/input bugs from the first audit are fixed. Missing animation actions are covered by compact sprite-sheet animation, overlays and completed procedural fallback figures. Missing audio cues were added. CI, templates, license, checks, tests and docs are now in the repository.
+| Check | Result |
+| --- | --- |
+| Installed Mozilla Firefox 162.0.2 | Tested using a temporary profile and local HTTP server. Title screen, arena and HUD rendered. A keyboard movement and a mouse strike worked, the strike hit an enemy, and Escape paused the simulation. No errors were logged by the game tab during this run. |
+| Scripted progression in installed Firefox | Exercised all four wave transitions, Matsuri's Phase II and its four fire hazards, the boss HUD, victory, tutorial entry, and boss practice. Enemy health and kills were set through the game's debug handle to reach those states. |
+| Playwright Firefox smoke suite | Passed, including the movement slider, pause/resume, dodge, hop, deflect rules, and 60 simulation steps per second at simulated 30, 60, 120, and 144 Hz. |
+| Static checks | `npm test`, `npm run build`, and `python3 scripts/check_assets.py` passed. All 11 declared frame sheets and both portraits loaded in installed Firefox. The checked-in frame dimensions and alpha checks passed. |
+| GitHub Pages artifact | Recreated the workflow's copy step and opened its output in installed Firefox. The 11 active sheets loaded. The request for `assets/character_attack.webp` returned 404. |
+| Audio | After **Begin the hunt**, the fresh profile had a running AudioContext. Web Audio analysers measured signal on the music, SFX and master buses. A real mouse strike landed and produced an SFX signal. With master volume at zero, music and SFX buses still had signal and the master output measured zero. After deliberately suspending the context, toggling Sound off and on left it suspended. |
 
-A second pass also found and fixed a hidden input bug: edge detection cleared `pressed()` / `btnPressed()` before gameplay read it, so Space dodge, Shift hop, Q shockwave and right-click deflect taps were unreliable.
+### If you hear nothing in your current game
 
-## 2. Verification performed
+The fresh Firefox profile produced a signal before the operating system's audio output. The silence on your current setup could still come from saved settings, a suspended audio context, Firefox's output controls, or the selected output device. The test could not identify which applies to your current tab. The title screen creates its audio context when a run starts, so test during play.
 
-### Static checks
+To check the in-game path, turn **Sound** on and open **Settings → Audio**. Set Master, Music, and SFX above zero, then start a new run and try a swing. Starting a run is the current code path that asks Firefox to resume a suspended context. If both buses still seem silent, check the tab's mute state and selected output device. **Reset Defaults** also resets key bindings and movement speed, so try the audio controls first.
 
-```text
-node scripts/check.mjs       -> all checks passed
-python3 scripts/check_assets.py -> all checks passed
-```
+## Must fix
 
-Checked:
+1. **Sound can say it is on while the game is silent.** Reproduced in installed Firefox. The label reflects the mute flag and ignores zero master gain and a suspended context. Audio setup also swallows exceptions, and the Sound button does not request a context resume. Fix by letting a user click retry audio initialization or resume, handling the result, and showing whether the game is muted, at zero volume, blocked, or running. Otherwise players can lose music and combat cues without getting a useful explanation. [Audio initialization and mute](js/audio.js#L26) · [Sound labels](js/main.js#L134) · [Sound button](js/main.js#L256)
+2. **Fast combat taps can disappear between simulation steps.** Reproduced by delivering Space down/up and right mouse down/up before the next tick in Firefox. The current input state forgets the press once the release arrives, so dodge and deflect both read false. Buffer press edges until a simulation step consumes them, while retaining held state for movement and guard. Otherwise parries and dodges can fail intermittently, particularly during slow frames. [Input events and edge detection](js/input.js#L62) · [Fixed-step loop](js/main.js#L427)
+3. **The documented sprite regeneration command fails on a clean copy.** Reproduced in a temporary copy. The script expects `assets/character_attack.png`, while the tracked source is under `assets/sprites/`. With the file placed where the script expects it, the script wrote a five-sheet manifest without `ANIMATED_ASSETS`, which `assets.js` imports. Fix the source path and use one manifest generation path that preserves every active sheet and export. Otherwise contributors following the README can leave partially rewritten assets or a game that fails to boot. [Generator inputs](tools/prepare_sprites.py#L31) · [Manifest writer](tools/prepare_sprites.py#L106) · [Generated-art slicer](tools/slice_generated_sprites.py#L171) · [Loader imports](js/assets.js#L1)
 
-- syntax of all 10 JS modules,
-- local ES module imports against exports,
-- 40 HTML ids used by JS,
-- 5 compact sprite sheets and 2 portraits,
-- all asset references exist,
-- audio helpers called by gameplay exist,
-- runtime code does not request the large source PNG strips.
+## Should fix
 
-### Browser checks
+4. **Pages ships an incomplete asset set and CI misses it.** The artifact returned a 404 for the legacy animated Revenant WebP. All active animation still rendered because the renderer uses the separate `revenant_attack` sheet and never reads `animatedRevenant`. Remove the unused preload and its manifest entry, then smoke-test the packaged site before publishing. Otherwise source-tree tests can pass while the deployed game requests files it cannot load. [Pages workflow](.github/workflows/ci.yml#L38) · [Legacy preload](js/assets.js#L48) · [Active Revenant renderer](js/render.js#L390)
+5. **Missing art can be silently treated as a healthy load.** The loader counts any nonempty sheet set as ready, and the smoke test accepts five sheets even though there are eleven. Reject missing required files in the asset check and report failed loads by name while keeping in-game fallbacks available. Otherwise a broken hero or boss file can ship without a clear explanation. [Loader](js/assets.js#L48) · [Smoke assertions](tests/smoke.mjs#L47)
+6. **The mix needs an audible reference and several cues are absent.** Firefox measured signal on both buses, but the default music was quiet in the sample and the menu has no audio before a run. Regular footsteps, ordinary enemy deaths, standalone fire ignition or burning, and pause/resume have no dedicated cues in this checkout despite earlier documentation. Add those cues in order of combat value, add a Test Sound action, and give the menu, pause and end screens explicit music behavior. The test confirmed that gameplay music continues during pause. Otherwise players have little feedback to distinguish a quiet mix, an intentional pause behavior, and a broken setup. [Audio cues and music mixer](js/audio.js#L92) · [Fire activation](js/world.js#L510) · [Enemy death](js/world.js#L584) · [Changelog](CHANGELOG.md#L25)
+7. **Accuracy can show more than 100%.** Reproduced one sword swing landing on two enemies and yielding 200% under the HUD formula. Shockwave can also increase hit counts while being excluded from the swing count, and a deathblow returns before the normal hit counter. Count whether each eligible action hit at least one target, document how Shockwave and deathblows count, and test all three cases. Otherwise the end screen mislabels target hits as accuracy. [Hit accounting](js/world.js#L702) · [Swing accounting](js/world.js#L1333) · [End-screen formula](js/main.js#L643)
+8. **Pause and Records leave keyboard focus outside the dialog.** Opening in-game settings with the Pause button focused left focus on that background button in Firefox. Move focus into each dialog, keep Tab within it, restore focus on close, and verify visible focus. Otherwise keyboard users can tab through hidden-behind-overlay controls while the dialog claims to be modal. [Dialog markup](index.html#L257) · [Open/close handlers](js/main.js#L405)
+9. **Remapping can assign one key to conflicting actions.** The capture handler accepts duplicate bindings, so assigning W to both Up and Down cancels movement. The global Pause and return-to-title shortcuts also need conflict rules. Detect collisions, allow an explicit swap, and update displayed hints and focus. Otherwise a saved binding can make a core action appear broken. [Remap handler](js/main.js#L157) · [Global shortcuts](js/main.js#L91) · [Movement intent](js/world.js#L1217)
+10. **The movement percentage applies to walking, including guard and attack movement.** Dodge velocity and the strike lunge use fixed values, and the walk cycle advances at one rate even at 10% speed. Label the option **Walk speed**, or explicitly decide which actions should scale and verify their combat windows. Match walk animation to distance travelled. Otherwise low settings can still feel fast during combat and show foot sliding. [Movement and lunge](js/world.js#L1291) · [Walk animation](js/render.js#L382)
+11. **Several combat states reuse poses with limited motion.** All core actions have a visual representation, but some have gaps in their animation coverage. Use the inventory below to prioritize enemy walk cycles and clear attack contact frames before decorative variants. Otherwise enemies can appear to slide and the damaging frame can be harder to recognize during a crowded fight. [Sprite selection](js/render.js#L353) · [Sprite drawing and fade](js/render.js#L478)
+12. **Saved record fields are merged without type checks.** A local test loaded an older-shaped record with string counters and recording one run and kill changed `"9"` to `"91"` and `"12"` to `"121"`. Validate finite nonnegative counts and allowed grades before merging, then test bad and legacy saves. Otherwise malformed records can persist and corrupt the totals. [Record loading and updates](js/progression.js#L44)
+13. **The smoke suite skips release-critical game and audio behavior.** It starts modes, stubs parts of combat, and directly sets victory. It never measures the audio output or completes a natural run. Add deterministic scenarios for boss pips and Phase II, Revenant resurrection, wave transitions, Ember Return, tutorial completion, reload of records, and audio start/mute/resume. Add a Chromium pass once the suite is quick and reliable. Otherwise a green CI run can miss regressions at the end of a fight or after reloading. [Firefox smoke suite](tests/smoke.mjs) · [Wave and revive logic](js/world.js#L1443)
+14. **The local server masks missing file errors.** Confirmed that a nonexistent sprite URL returned 200 with the HTML page from Express. Keep the HTML response for the game entry and send 404 for missing assets. Serve the packaged assets when testing production behavior. Otherwise local status checks can treat a broken URL as successful. [Express entry point](server.js#L13)
+15. **High refresh is corrected, but severe stalls still slow play.** The fixed-step test passed for 30 Hz and above. The 50 ms cap deliberately drops elapsed time after longer frames, so a sustained 15 FPS run would simulate only about 45 steps per wall-clock second. Profile on a slower laptop before adding larger maps, and keep expensive rendering work inside a measured budget. Otherwise low-end devices can still have different combat pacing. [Fixed-step loop](js/main.js#L427)
+16. **Documentation describes older sprite, audio, and settings behavior.** The asset guide lists five sheets versus eleven, README's limitations describe the hero attack as a fallback, and Getting Started omits movement speed and the separate music and effects sliders. Update the asset and settings tables, explain which audio cues exist, and include clean install and browser test commands. Otherwise setup and bug reports point people at behavior the checkout no longer has. [README](README.md) · [Asset guide](docs/assets-and-sprites.md) · [Getting Started](docs/getting-started.md)
 
-Tested in **Mozilla Firefox 162.0.2** (headless, local HTTP server) and **Playwright Firefox 162.0.1**.
+## Nice to have
 
-`npm run test:browser` passed. It checks:
+17. **Repository basics exist, with gaps in the release checklist.** CI, a Pages deploy job, bug and feature templates, a PR template, contribution and conduct docs, security reporting instructions, a changelog, a license file, and a docs index are present. CI uses `npm install` with a lockfile, the PR checklist omits the automated browser test, and this checkout does not establish branch protection or live Pages status. Use `npm ci`, add an artifact smoke test and document the checks expected for release. Otherwise local and CI dependency resolution can diverge and reviewers can miss the browser check. [Workflow](.github/workflows/ci.yml) · [Issue templates](.github/ISSUE_TEMPLATE/) · [PR template](.github/pull_request_template.md) · [Documentation index](docs/README.md)
+18. **Art origins and runtime ownership are hard to trace.** The tree has source PNGs, generated JPEGs, compact runtime files and a root license, with no per-art source inventory in the asset guide. Add a small manifest linking each shipped art or audio asset to its source, generator and usage notes. Otherwise replacing art or preparing a release requires rediscovering which files are inputs, outputs, or legacy copies. [Asset guide](docs/assets-and-sprites.md) · [Sprite manifest](js/sprite-manifest.js) · [Art inputs](src/assets/images/)
+19. **The game remains keyboard-and-mouse only.** A responsive page shell exists and the README documents the input limitation. Add keyboard-only attack and aim options first if expanded access is a goal, then test touch or controller controls separately. Otherwise players without a mouse, on touch devices, or using a gamepad cannot complete core combat. [Controls](README.md#controls) · [Input implementation](js/input.js)
 
-- no page errors or console errors,
-- compact sprite sheets loaded,
-- canvas resized to the viewport (1366×682 in the manual test),
-- menu controls toggle and `aria-expanded` updates,
-- Begin the hunt hides the menu and starts the run,
-- HUD shows **Wave 1 of 4**,
-- ShiftLeft starts a hop,
-- dodge i-frames and deflect frames expire,
-- front deflect succeeds, attacks from behind are not deflected, grab ignores guard,
-- Escape pauses and Resume continues,
-- end screen shows stats,
-- R returns to the menu.
+## Sprite coverage
 
-Manual Firefox checks additionally confirmed:
-
-- menu attractor scene renders with painted arena and both characters,
-- HUD portraits, health, posture, emblems, revive charges and Q indicator render,
-- minimap shows player, enemy markers and camera frame,
-- boss phase two creates visible fire hazard circles and boss HUD with portrait and pips,
-- pause/resume, game-over stats and R-to-menu work with zero runtime errors.
-
-### Not verified
-
-- Audio output was not listened to in headless mode. Audio functions execute without errors, but subjective sound quality needs a human listen.
-- A full human playthrough of all four waves was not completed. Boss phase two was triggered through the debug handle for rendering verification; wave/deflect/deathblow logic was checked through code and targeted assertions.
-- The GitHub Actions workflow was not run on GitHub from this environment. The same static checks and browser smoke test passed locally.
-- Safari, Chromium and mobile/touch devices were not tested.
-
-## 3. First-audit issues and fixes
-
-| ID | Issue | Status |
+| Character | Present and selected | Gaps |
 | --- | --- | --- |
-| P0-1 | `js/main.js` syntax error / stray constructor code | **Fixed.** Constructor and methods are valid; `node --check` passes. |
-| P0-2 | Missing `Assets.loadSprites()` | **Fixed.** `Game.init()` awaits `Assets.load()`; alias kept. |
-| P0-3 | Missing `Renderer.resize()` | **Fixed.** Resizes backing canvas with DPR and stores CSS dimensions. |
-| P0-4 | Missing `drawMark`, `drawBars`, `drawAtmosphere` | **Fixed.** Implemented; perilous mark uses shape + colour, enemies show health/posture bars. |
-| P0-5 | Hero fallback used `cam` out of scope | **Fixed.** Fallback no longer uses `cam` and uses one transform. |
-| P0-6 | Enemy fallback was truncated | **Fixed.** Complete body, legs, armour, weapon, boss lantern and stagger drawing. |
-| P0-7 | Double fallback transform / `NaN` player bar | **Fixed.** One fallback transform; enemy bars are separate and use valid values. |
-| P0-8 | Double loop and double UI binding | **Fixed.** One `init()` path, one `bindUI()` call and one `requestAnimationFrame` loop. |
-| P0-9 | Background offset from arena | **Fixed.** Background draws centered at `-worldW/2, -worldH/2`. |
-| P1-1 | Deflect timer never expired | **Fixed.** `P.def` decreases each simulation frame. |
-| P1-2 | Dodge i-frames never expired | **Fixed.** `P.iv` decreases each simulation frame. |
-| P1-3 | Shift hop never fired | **Fixed.** Checks `ShiftLeft` and `ShiftRight`. |
-| P1-4 | R key missing after end screen | **Fixed.** R returns to menu from death or victory; hint and controls agree. |
-| P1-5 | Boss hazards were invisible | **Fixed.** `drawHazards()` draws warning rings and active fire; ignite/burn sounds added. |
-| P1-6 | Telegraphs did not match hitboxes | **Fixed.** Decals now use shared `HIT` dimensions for thrust, sweep, grab and standard arcs. |
-| P1-7 | Accuracy could exceed 100% | **Fixed.** Q counts as a swing and display caps accuracy at 100%. |
-| P1-8 | Guard/deflect rule mismatches | **Fixed.** Grab ignores guard; deflect requires facing the attacker; window constants are used. Holding guard still starts with a short deflect window, then continues as guard. |
-| P1-9 | End stats hidden under overlay | **Fixed.** Stats are in the game-over DOM panel and use bounded numeric values. |
-| P1-10 | Minimap missing enemies and camera | **Fixed.** Enemy markers and camera frame are drawn. |
-| P1-11 | Attractor health bar `NaN` | **Fixed.** Attractor entities have valid values; bars only render for live enemies. |
-| P1-12 | Settings/stale state assumptions | **Fixed.** Settings loaded with limits, mute persisted, `World.toMenu()` clears transient state. |
-| — | Input edge detection cleared before use | **Fixed (new finding).** `Input.update()` now runs at the end of the frame. |
-| — | World-space draw loop applied camera twice to screen-space entities/effects | **Fixed (new finding).** World layer and screen layer now use separate transforms. |
-| — | First wave HUD showed `Wave 0 of 4` | **Fixed.** Displays `world.wave + 1`. |
-| — | Wave/boss HUD could overlap left HUD | **Fixed.** Wave is top-right; boss panel sits below top HUD; wave hides during boss. |
+| Hero | Eight idle frames, eight walk frames, five attack frames, and four one-frame poses for guard/deflect, dodge, hop and posture stagger. | Guard and deflect share a pose. No dedicated ordinary-hurt, fall/death, revive, deathblow, or Shockwave strip. Effects and the base pose carry those moments. |
+| Ashen Footman | Four bespoke poses selected for idle, windup, slash and recovery or stagger. | Idle pose is reused during locomotion. Dedicated walk, hit reaction and death sequences are absent. |
+| Hook-Spear Lancer | Four bespoke poses for idle, windup, thrust and recovery or stagger. | Idle pose is reused during locomotion. Dedicated walk, hurt and death sequences are absent. |
+| Hollow Reaver | One bespoke overhead windup pose. Shared villain sheets cover other states. | Bespoke idle, walk, strike follow-through, hurt and death are absent. The silhouette can change between windup and recovery. |
+| Lantern Revenant | Eight-frame attack strip. Its early frames also cover idle and locomotion, with a reused recovery frame. Resurrection uses a ground effect. | Dedicated idle, walk, hurt, death and resurrection sequences are absent. |
+| Matsuri | Four bespoke poses for idle, windup, slash and occasional Phase II lantern raise. | Dedicated walk, hurt and death sequences and distinct attack sequences for the Phase II sweep and grab are absent. |
 
-## 4. Asset and animation re-check
+All characters use a horizontally mirrored base view. Up/down directional art is absent. The shipped sheets are healthy in the tested build. The missing items above are animation coverage gaps. [Manifest](js/sprite-manifest.js) · [State-to-frame selection](js/render.js#L353)
 
-- Runtime uses the compact WebP sheets in `assets/sprites/`: hero idle/walk, villain idle/attack, revenant attack and two portraits.
-- Enemy archetypes use tinted sheet variants: steel footman, crimson lancer, ember reaver, ghost revenant. Boss uses the raw gold sheet.
-- Frames animate from `SPRITE_SHEETS`; idle, walk, attack, and revenant frames advance by state.
-- Missing dedicated action strips are covered in code:
-  - hero attack/dodge uses faster walk frames plus slash arc or dodge motion,
-  - guard/deflect uses a visible guard arc and tinted/flash state,
-  - hop raises the sprite and shrinks/lightens its ground shadow,
-  - enemy walk uses faster idle frames with bobbing,
-  - stagger tilts the sprite and draws an aura,
-  - death topples and fades over 26 frames,
-  - revenant revival pulses and glows.
-- Large source PNGs (~18 MB) remain in `assets/` as source art for `tools/prepare_sprites.py`, but runtime code is checked not to load them.
-- Runtime assets are ~680 KB.
+**Verdict.** Fix audio recovery and diagnostics, missed combat taps, and the documented sprite pipeline first. Use the tested release artifact and reliable boss progression as the base for the campaign in [future_plans.md](future_plans.md).
 
-### Remaining asset notes
-
-- Dedicated source strips for hero attack/guard/dodge/hop/hurt/death, enemy walk/hurt/death, and boss phase-two actions are still absent. Current actions use shared frames plus overlays/procedural fallback. Adding unique source strips later would improve visual fidelity but is not a blocker.
-- `assets/character_attack.webp` and `assets/sprites/character_attack.png` are legacy duplicate assets. They are no longer referenced by runtime code. They were left in place rather than deleted without permission.
-
-## 5. Audio re-check
-
-Added and wired:
-
-- footsteps,
-- normal enemy death sound,
-- fire ignite and burning ticks,
-- menu/button UI click,
-- pause and resume,
-- sparse procedural taiko pulse/music bed,
-- panned noise components for danger cues.
-
-A static check confirms every `audio.*` / `Audio.*` call has a definition. Headless browser runs produced no audio errors. Subjective mix/volume quality was not judged by ear.
-
-## 6. Repository, CI/CD and docs re-check
-
-Added:
-
-- `.github/workflows/ci.yml`: static checks, Playwright Firefox smoke test, and GitHub Pages deploy job on `main` (needs Pages configured to use GitHub Actions).
-- Bug report and feature request issue templates, issue config, PR template.
-- `LICENSE` (MIT), `.gitignore`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `CHANGELOG.md`.
-- `package.json` + `package-lock.json`, `requirements.txt`.
-- `scripts/check.mjs`, `scripts/check_assets.py`, `tests/smoke.mjs`.
-- `graphify-out/graph.json` and `GRAPH_REPORT.md` updated per project instructions.
-- README rewritten to match actual behavior, controls, layout, asset pipeline, checks and limitations.
-- `AGENTS.md` kept as project instructions.
-
-### Remaining repository notes
-
-- GitHub Actions has not run on GitHub yet. The deploy job needs Pages enabled for the repository.
-- The raw source PNG strips still add ~18 MB to Git history. Moving them to Git LFS or an external art source is a reasonable future cleanup.
-- The concept document describes unimplemented roadmap features (Tether, stealth, elevation, W/E/R arts, extra enemies/bosses). README now labels these as roadmap rather than current features.
-
-## 7. Verdict
-
-**Pass for the issues found in the first audit.** The project now loads, runs in Firefox, wires its compact sprites and audio, fixes combat/input correctness, and has project safeguards, CI, tests, templates and accurate documentation. Remaining items are non-blocking polish and human checks listed in Sections 2, 4, 5 and 6.
+**Not checked.** Physical speaker output, perceived loudness, the user's live Firefox profile and audio routing, a full unassisted playthrough, Safari, Chromium, mobile devices, screen-reader behavior, low-end hardware profiling, and live GitHub Actions, Pages, and branch settings. Archived prototypes were excluded from gameplay testing.
