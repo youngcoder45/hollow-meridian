@@ -1,7 +1,7 @@
-# Graph Report - game  (2026-12-25)
+# Graph Report - game  (2026-12-26)
 
 ## Corpus Check
-- 40 files · ~42,929 words
+- 40 files · ~43,028 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 2 file(s) not represented in the graph (top: (none) 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `2bf93835`
+- Built from commit: `bb4ef229`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -46,23 +46,23 @@
 3. `Game` - 19 edges
 4. `Assets` - 16 edges
 5. `TutorialController` - 14 edges
-6. `deploy` - 8 edges
+6. `Particle` - 8 edges
 7. `hitTest()` - 8 edges
-8. `Particle` - 8 edges
-9. `recordRun()` - 8 edges
-10. `scripts` - 8 edges
+8. `recordRun()` - 8 edges
+9. `scripts` - 8 edges
+10. `deploy` - 8 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `Camera State Machine (`Camera` in `js/world.js`)` --references--> `Camera`  [INFERRED]
   docs/architecture.md → js/world.js
 - `Module Data Flow` --references--> `Game`  [INFERRED]
   docs/architecture.md → js/main.js
-- `Module Data Flow` --references--> `Renderer`  [INFERRED]
-  docs/architecture.md → js/render.js
 - `Module Data Flow` --references--> `Camera`  [INFERRED]
   docs/architecture.md → js/world.js
 - `Module Data Flow` --references--> `World`  [INFERRED]
   docs/architecture.md → js/world.js
+- `Audio Grammar (`js/audio.js`)` --references--> `perfect()`  [INFERRED]
+  docs/architecture.md → tests/smoke.mjs
 
 ## Import Cycles
 - None detected.

@@ -187,6 +187,10 @@ export class Game {
   }
 
   syncSettingsInputs(){
+    const moveSpeed = document.getElementById('s_moveSpeed');
+    moveSpeed.value = Math.round(SET.moveSpeed * 100);
+    moveSpeed.setAttribute('aria-valuetext', moveSpeed.value + '%');
+    document.getElementById('moveSpeedVal').textContent = moveSpeed.value + '%';
     document.getElementById('s_vol').value = Math.round(SET.vol * 100);
     document.getElementById('s_music').value = Math.round(SET.musicVol * 100);
     document.getElementById('s_sfx').value = Math.round(SET.sfxVol * 100);
@@ -282,6 +286,13 @@ export class Game {
     document.getElementById('btnRestart').onclick = () => this.showMenu();
 
     // Settings panel
+    const moveSpeed = document.getElementById('s_moveSpeed');
+    moveSpeed.addEventListener('input', () => {
+      SET.moveSpeed = Number(moveSpeed.value) / 100;
+      moveSpeed.setAttribute('aria-valuetext', moveSpeed.value + '%');
+      document.getElementById('moveSpeedVal').textContent = moveSpeed.value + '%';
+      saveSettings();
+    });
     const ids = ['s_vol', 's_music', 's_sfx', 's_zoom', 's_particles', 's_shake', 's_atm', 's_dmg', 's_redMotion', 's_redFlash', 's_diff'];
     const applySettings = () => {
       SET.vol = parseFloat(document.getElementById('s_vol').value) / 100;

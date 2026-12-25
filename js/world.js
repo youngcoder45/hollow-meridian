@@ -1296,7 +1296,7 @@ export class World {
         P.y += P.vy;
         P.dd--;
       } else {
-        const sp = 2.8 * (P.gd ? 0.55 : 1) * (P.at > 0 ? 0.42 : 1);
+        const sp = 2.8 * SET.moveSpeed * (P.gd ? 0.55 : 1) * (P.at > 0 ? 0.42 : 1);
         const tvx = ix * sp;
         const tvy = iy * sp;
         const accel = ml ? 0.36 : 0.28;

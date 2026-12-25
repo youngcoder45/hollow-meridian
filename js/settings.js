@@ -24,6 +24,7 @@ export const DEFAULTS = {
   particles: 1,
   dmg: 1,
   diff: 1,
+  moveSpeed: 1,
   reducedMotion: 0,
   reducedFlash: 0,
   bindings: { ...DEFAULT_BINDINGS }
@@ -56,6 +57,7 @@ export function loadSettings(){
       if ('particles' in sv) SET.particles = clamp(sv.particles, 0.35, 1.25, DEFAULTS.particles);
       if ('dmg' in sv) SET.dmg = sv.dmg ? 1 : 0;
       if ('diff' in sv) SET.diff = clamp(sv.diff, 0.5, 2, DEFAULTS.diff);
+      if ('moveSpeed' in sv) SET.moveSpeed = clamp(sv.moveSpeed, 0.5, 1.5, DEFAULTS.moveSpeed);
       if ('reducedMotion' in sv) SET.reducedMotion = sv.reducedMotion ? 1 : 0;
       if ('reducedFlash' in sv) SET.reducedFlash = sv.reducedFlash ? 1 : 0;
       SET.bindings = { ...DEFAULT_BINDINGS };

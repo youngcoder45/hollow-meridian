@@ -143,6 +143,13 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.__hm.world.paused === true);
   assert.equal(await page.locator('#pm').isVisible(), true);
+  const moveSpeed = page.getByRole('slider', { name: 'Movement speed' });
+  assert.equal(await moveSpeed.inputValue(), '100');
+  await moveSpeed.press('ArrowLeft');
+  assert.equal(await page.locator('#moveSpeedVal').textContent(), '95%');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('hm_set')).moveSpeed), 0.95);
+  await page.click('#btnResetSettings');
+  assert.equal(await moveSpeed.inputValue(), '100');
   await page.click('#rs');
   assert.equal(await page.evaluate(() => window.__hm.world.paused), false);
 
