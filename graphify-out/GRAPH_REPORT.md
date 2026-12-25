@@ -1,17 +1,17 @@
 # Graph Report - game  (2026-12-26)
 
 ## Corpus Check
-- 40 files · ~43,028 words
+- 40 files · ~43,180 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 2 file(s) not represented in the graph (top: (none) 2)
 
 ## Summary
-- 515 nodes · 873 edges · 23 communities (22 shown, 1 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 50 edges (avg confidence: 0.9)
+- 518 nodes · 875 edges · 29 communities (28 shown, 1 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 49 edges (avg confidence: 0.9)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `bb4ef229`
+- Built from commit: `50939082`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -35,10 +35,16 @@
 - Contributing to Hollow Meridian
 - pull_request_template.md
 - Security Policy
-- Getting Started
+- Enemies & Waves
 - AGENTS.md
 - progression.js
 - In-Game HUD (`#hud`)
+- Gameplay & Combat
+- Getting Started
+- docs/README.md
+- Architecture
+- Defensive Mechanics
+- UI & HUD
 
 ## God Nodes (most connected - your core abstractions)
 1. `World` - 39 edges
@@ -67,7 +73,7 @@
 ## Import Cycles
 - None detected.
 
-## Communities (23 total, 1 thin omitted)
+## Communities (29 total, 1 thin omitted)
 
 ### Community 0 - "Renderer"
 Cohesion: 0.13
@@ -145,17 +151,41 @@ Nodes (4): Checks, Screenshots or notes, What changed, Why
 Cohesion: 0.40
 Nodes (4): Good practices for contributors, Reporting a vulnerability, Security Policy, Supported versions
 
-### Community 19 - "Getting Started"
-Cohesion: 0.05
-Nodes (32): Architecture, Camera State Machine (`Camera` in `js/world.js`), Directory Structure, Server (`server.js`), Arena Bounds & Separation, Enemies & Waves, Enemy Archetypes (`TYPES` in `js/entities.js`), Lantern Revenant (`revenant`) (+24 more)
+### Community 19 - "Enemies & Waves"
+Cohesion: 0.25
+Nodes (7): Arena Bounds & Separation, Enemies & Waves, Enemy Archetypes (`TYPES` in `js/entities.js`), Lantern Revenant (`revenant`), Matsuri, the Lantern Duelist (`boss`), Special Behaviors, Wave Progression
 
 ### Community 21 - "progression.js"
 Cohesion: 0.10
 Nodes (15): Player, computeGrade(), evaluateAchievements(), GRADE_RANK, isTutorialDone(), loadRecords(), loadUnlockedAchievements(), recordRun() (+7 more)
 
 ### Community 22 - "In-Game HUD (`#hud`)"
-Cohesion: 0.17
-Nodes (12): 1. Top-Left — Hero Status (`.hud-hero`), 2. Top-Center — Scoreboard & Wave Progress (`.hud-center`), 3. Top-Right — Combat Tally & Quick Actions (`.hud-right`), 4. Boss Bar (`#boss`), 5. Score / Chain Toast (`#scoreToast`), 6. Bottom-Left — Keybind Strip (`.hud-keys`), Game Over & Victory Screen (`#gameover`), In-Game HUD (`#hud`) (+4 more)
+Cohesion: 0.29
+Nodes (7): 1. Top-Left — Hero Status (`.hud-hero`), 2. Top-Center — Scoreboard & Wave Progress (`.hud-center`), 3. Top-Right — Combat Tally & Quick Actions (`.hud-right`), 4. Boss Bar (`#boss`), 5. Score / Chain Toast (`#scoreToast`), 6. Bottom-Left — Keybind Strip (`.hud-keys`), In-Game HUD (`#hud`)
+
+### Community 23 - "Gameplay & Combat"
+Cohesion: 0.29
+Nodes (6): Attack Types & Telegraph Grammar, Gameplay & Combat, Lives (Ember Return), Offense, Posture & Deathblows, Scoring & Combo Streak, Shared Hitbox Geometry (`HIT` in `js/combat.js`)
+
+### Community 24 - "Getting Started"
+Cohesion: 0.29
+Nodes (7): Audio Unlock, Controls, Getting Started, npm Scripts, Prerequisites, Running Locally, Settings (`localStorage` key: `hm_set`)
+
+### Community 25 - "docs/README.md"
+Cohesion: 0.33
+Nodes (3): Documentation Index, Hollow Meridian Documentation, Quick Overview
+
+### Community 26 - "Architecture"
+Cohesion: 0.40
+Nodes (4): Architecture, Camera State Machine (`Camera` in `js/world.js`), Directory Structure, Server (`server.js`)
+
+### Community 27 - "Defensive Mechanics"
+Cohesion: 0.40
+Nodes (5): Defensive Mechanics, Deflect, Perfect Deflect & Guard, Dodge & Pierce Counter (`Space`), Guard Jam (Spam Protection), Hop (`Shift`)
+
+### Community 28 - "UI & HUD"
+Cohesion: 0.40
+Nodes (5): Game Over & Victory Screen (`#gameover`), Main Menu (`#menu`), Responsive Breakpoints, Settings Dialog (`#pm`), UI & HUD
 
 ## Knowledge Gaps
 - **1 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
@@ -163,16 +193,16 @@ Nodes (12): 1. Top-Left — Hero Status (`.hud-hero`), 2. Top-Center — Scorebo
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Architecture` connect `Getting Started` to `check.mjs`, `Assets`?**
-  _High betweenness centrality (0.351) - this node is a cross-community bridge._
+- **Why does `Architecture` connect `Architecture` to `check.mjs`, `Assets`?**
+  _High betweenness centrality (0.353) - this node is a cross-community bridge._
 - **Should `Renderer` be split into smaller, more focused modules?**
   _Cohesion score 0.1268939393939394 - nodes in this community are weakly interconnected._
-- **Why does `Module Data Flow` connect `Assets` to `Renderer`, `World`, `main.js`, `Getting Started`, `progression.js`?**
+- **Why does `Module Data Flow` connect `Assets` to `Renderer`, `World`, `main.js`, `progression.js`, `Architecture`?**
   _High betweenness centrality (0.288) - this node is a cross-community bridge._
 - **Should `world.js` be split into smaller, more focused modules?**
   _Cohesion score 0.08181818181818182 - nodes in this community are weakly interconnected._
-- **Why does `Audio Grammar (`js/audio.js`)` connect `check.mjs` to `Getting Started`?**
-  _High betweenness centrality (0.270) - this node is a cross-community bridge._
+- **Why does `Audio Grammar (`js/audio.js`)` connect `check.mjs` to `Architecture`?**
+  _High betweenness centrality (0.273) - this node is a cross-community bridge._
 - **Should `HOLLOW MERIDIAN` be split into smaller, more focused modules?**
   _Cohesion score 0.058823529411764705 - nodes in this community are weakly interconnected._
 - **Should `deploy` be split into smaller, more focused modules?**

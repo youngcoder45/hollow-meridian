@@ -34,8 +34,8 @@ Hollow Meridian is a dependency-free frontend game built with native ES modules,
 1. **`js/main.js` (`Game`)** creates `Assets`, `Renderer`, and `World`, binds UI buttons/settings, loads sprites asynchronously via `assets.load()`, and runs `requestAnimationFrame`.
 2. **Each frame inside `loop(now)`:**
    - In `MENU`: drifts `menuCam` and calls `renderer.drawAttractor(...)`.
-   - In `PLAYING` / end state: calls `world.update(Input, Audio)`, then `renderer.draw(world)`, then `updateHUD()`.
-   - Calls **`Input.update()` at the end of the loop** so `pressed()` / `btnPressed()` stay valid during `world.update()`.
+   - In `PLAYING` / end state: runs `world.update(Input, Audio)` in fixed 60 Hz steps, then draws the world and updates the HUD once per animation frame.
+   - Calls `Input.update()` after each simulation step, or once per menu frame, so a press is available to the next simulation step and gets counted once.
 3. **`js/world.js`** updates timers, hit-stop, player actions, enemies, separation, fire hazards, particles/text/damage numbers, wave transitions, Ember Return, scoring, and `Camera`.
 4. **`js/render.js`** renders in distinct passes:
    - **World-space pass:** painted arena (`assets.world`), fire hazards, and ground telegraph decals (`drawDecal`).

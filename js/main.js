@@ -79,6 +79,7 @@ export class Game {
     });
 
     this.menuTime = 0;
+    this.simulationFrames = 0;
     this.menuCam = { x: 40, y: 20, z: 1.08, ky: 0.66 };
 
     loadSettings();
@@ -424,7 +425,7 @@ export class Game {
   }
 
   loop(now){
-    const dt = Math.min(0.05, (now - this.last) / 1000);
+    const dt = Math.max(0, Math.min(0.05, (now - this.last) / 1000));
     this.last = now;
 
     if (this.state === 'MENU') {
@@ -432,13 +433,19 @@ export class Game {
       this.menuCam.x = 40 + Math.sin(this.menuTime * 0.008) * 32;
       this.menuCam.y = 20 + Math.cos(this.menuTime * 0.006) * 16;
       this.renderer.drawAttractor(this.menuTime, this.menuCam);
+      Input.update();
     } else {
-      this.world.update(Input, Audio);
+      this.simulationFrames += dt * 60;
+      // Allow for rounding at the boundary of a fixed simulation step.
+      while (this.simulationFrames >= 1 - 1e-9) {
+        this.world.update(Input, Audio);
+        Input.update();
+        this.simulationFrames -= 1;
+      }
       this.renderer.draw(this.world);
       this.updateHUD();
     }
 
-    Input.update();
     requestAnimationFrame(t => this.loop(t));
   }
 

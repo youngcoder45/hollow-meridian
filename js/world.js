@@ -1303,7 +1303,7 @@ export class World {
         P.vx += (tvx - P.vx) * accel;
         P.vy += (tvy - P.vy) * accel;
         const spd = Math.hypot(P.vx, P.vy);
-        if (spd > 0.08) {
+        if (ml || spd > 0.08) {
           P.x += P.vx;
           P.y += P.vy;
           if (ml) {

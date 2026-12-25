@@ -53,6 +53,27 @@ try {
   assert.equal(initial.sprites, true, 'sprite sheets loaded');
   assert.ok(initial.raw >= 5, 'all compact sheets loaded');
 
+  const ticks = await page.evaluate(() => {
+    const { loop } = window.__hm;
+    const requestFrame = window.requestAnimationFrame;
+    window.requestAnimationFrame = () => {};
+    try {
+      return [30, 60, 120, 144].map(hz => {
+        let updates = 0;
+        const game = {
+          state: 'PLAYING', last: 0, simulationFrames: 0,
+          world: { update(){ updates++; } },
+          renderer: { draw(){} }, updateHUD(){}
+        };
+        for (let frame = 1; frame <= hz; frame++) loop.call(game, frame * 1000 / hz);
+        return updates;
+      });
+    } finally {
+      window.requestAnimationFrame = requestFrame;
+    }
+  });
+  assert.deepEqual(ticks, [60, 60, 60, 60], 'simulation speed is independent of refresh rate');
+
   // Menu controls toggle.
   await page.click('#btnControls');
   assert.equal(await page.locator('#controls').evaluate(el => el.classList.contains('hidden')), false);
@@ -145,9 +166,9 @@ try {
   assert.equal(await page.locator('#pm').isVisible(), true);
   const moveSpeed = page.getByRole('slider', { name: 'Movement speed' });
   assert.equal(await moveSpeed.inputValue(), '100');
-  await moveSpeed.press('ArrowLeft');
-  assert.equal(await page.locator('#moveSpeedVal').textContent(), '95%');
-  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('hm_set')).moveSpeed), 0.95);
+  await moveSpeed.press('Home');
+  assert.equal(await page.locator('#moveSpeedVal').textContent(), '10%');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('hm_set')).moveSpeed), 0.1);
   await page.click('#btnResetSettings');
   assert.equal(await moveSpeed.inputValue(), '100');
   await page.click('#rs');
