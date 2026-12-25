@@ -301,6 +301,7 @@ export class World {
       }
       const active = h.t > h.warn && h.t < h.warn + h.life;
       if (active) {
+        if (h.t % 30 === 0) audio.fireBurn();
         if (h.t % 4 === 0) {
           const a = Math.random() * PI2;
           const d = Math.sqrt(Math.random()) * h.r * 0.9;

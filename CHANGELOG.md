@@ -9,6 +9,7 @@
 - Fixed background offset, entity/particle transform mismatch and duplicate game loop.
 - Fixed missing enemy fallback art and hero fallback scope/transform errors.
 - Made deflect, dodge invulnerability and guard timers expire correctly.
+- Fixed keyboard/mouse edge detection so Space, Shift, Q and right-click taps work reliably.
 - Fixed Shift hop key handling (`ShiftLeft`/`ShiftRight`).
 - Fixed the R key after game over and victory.
 - Made boss fire hazards visible and audible.
