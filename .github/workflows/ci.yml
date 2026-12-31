@@ -39,12 +39,28 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps firefox chromium
+      - name: Install virtual audio server
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
       - name: Package site
         run: npm run package:site
       - name: Test the packaged site in Firefox and Chromium
         env:
           GAME_TEST_ROOT: dist
         run: |
+          pulse_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/pulse-ci.XXXXXX")"
+          mkdir -p "$pulse_dir/pulse"
+          chmod 700 "$pulse_dir" "$pulse_dir/pulse"
+          export XDG_RUNTIME_DIR="$pulse_dir"
+          export PULSE_SERVER="unix:$pulse_dir/pulse/native"
+          trap 'pactl exit >/dev/null 2>&1 || pulseaudio --kill >/dev/null 2>&1 || true; rm -rf "$pulse_dir"' EXIT
+          pulseaudio --daemonize=yes --exit-idle-time=-1 --log-target=stderr -n \
+            --load="module-null-sink sink_name=ci_null sink_properties=device.description=CI_Null_Sink" \
+            --load="module-native-protocol-unix socket=$pulse_dir/pulse/native auth-anonymous=1"
+          pactl set-default-sink ci_null
+          pactl info
+          pactl list short sinks
           npm run test:browser
           npm run test:browser -- chromium
       - uses: actions/upload-pages-artifact@v3

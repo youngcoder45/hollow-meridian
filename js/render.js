@@ -929,12 +929,43 @@ export class Renderer {
     const tt = world.t % 375;
     const a = Math.max(0, Math.min(1, tt / 30, (375 - tt) / 30));
     if (a <= 0) return;
+    const text = tips[(world.t / 375 | 0) % 4];
+    const R = Math.min(72, this.w * 0.14);
+    const mapLeft = this.w - R * 2 - 16;
+    const mapCy = this.h - R - 16;
+    const gap = 12;
+    const rightLimit = mapLeft - gap;
+    const centeredMax = this.w - 2 * (this.w - rightLimit);
     g.save();
     g.globalAlpha = a;
     g.fillStyle = '#d4a24a';
     g.font = 'italic 15px Georgia';
-    g.textAlign = 'center';
-    g.fillText(tips[(world.t / 375 | 0) % 4], this.w / 2, this.h - 68);
+    if (g.measureText(text).width <= centeredMax) {
+      g.textAlign = 'center';
+      g.fillText(text, this.w / 2, this.h - 68);
+    } else {
+      const fontSize = this.w < 560 ? 13 : 15;
+      const lineHeight = fontSize + 4;
+      const leftPad = 16;
+      const maxWidth = Math.max(100, rightLimit - leftPad);
+      g.font = `italic ${fontSize}px Georgia`;
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      const lines = [];
+      let line = '';
+      for (const word of text.split(' ')) {
+        const next = line ? `${line} ${word}` : word;
+        if (line && g.measureText(next).width > maxWidth) {
+          lines.push(line);
+          line = word;
+        } else {
+          line = next;
+        }
+      }
+      if (line) lines.push(line);
+      const startY = mapCy - ((lines.length - 1) * lineHeight) / 2;
+      lines.forEach((l, i) => g.fillText(l, leftPad, startY + i * lineHeight, maxWidth));
+    }
     g.restore();
   }
 

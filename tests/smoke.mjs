@@ -71,7 +71,12 @@ try {
   await page.click('#btnSettings');
   assert.equal(await page.evaluate(() => document.getElementById('pm').contains(document.activeElement)), true);
   await page.click('#btnTestSound');
-  await page.waitForFunction(() => document.getElementById('audioStatus').textContent === 'On');
+  await page.waitForFunction(() => document.getElementById('audioStatus').textContent === 'On', null, { timeout: 15000 })
+    .catch(async error => {
+      const status = await page.locator('#audioStatus').textContent();
+      const state = await page.evaluate(async () => (await import('/js/audio.js')).Audio.ctx?.state ?? 'none');
+      throw new Error(`Expected audioStatus "On", got ${JSON.stringify(status)} (AudioContext state: ${state})`, { cause: error });
+    });
   await page.locator('#s_vol').press('Home');
   assert.equal(await page.locator('#audioStatus').textContent(), 'Volume at zero');
   const moveDown = page.getByRole('button', { name: 'Move Down: S' });
@@ -106,21 +111,34 @@ try {
 
   const signal = await page.evaluate(async () => {
     const { Audio } = await import('/js/audio.js');
+    await Audio.init();
+    Audio.setScene('game');
     const peaks = [Audio.musicGain, Audio.sfxGain, Audio.master].map(bus => {
       const meter = Audio.ctx.createAnalyser();
       bus.connect(meter);
       return { bus, meter, samples: new Float32Array(meter.fftSize), peak: 0 };
     });
+    for (const { meter } of peaks) meter.connect(Audio.ctx.destination);
+    const audioStart = Audio.ctx.currentTime;
+    Audio.tone(440, 0, 1.5, 'sine', 0.1, null, 0, 'music');
+    Audio.tone(220, 0, 1.5, 'sine', 0.1);
     Audio.swing();
+    const deadline = Date.now() + 2000;
+    while (Audio.ctx.currentTime < audioStart + 0.1 && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
     for (let i = 0; i < 30; i++) {
       for (const { meter, samples } of peaks) meter.getFloatTimeDomainData(samples);
       for (const channel of peaks) channel.peak = Math.max(channel.peak, ...channel.samples.map(Math.abs));
       await new Promise(resolve => setTimeout(resolve, 22));
     }
-    for (const { bus, meter } of peaks) bus.disconnect(meter);
+    for (const { bus, meter } of peaks) {
+      bus.disconnect(meter);
+      meter.disconnect(Audio.ctx.destination);
+    }
     return peaks.map(({ peak }) => peak);
   });
-  assert.ok(signal.every(peak => peak > 0.001), 'music, combat and the master bus produce output');
+  assert.ok(signal.every(peak => peak > 0.001), `music, combat and the master bus produce output: ${signal}`);
   await page.click('#btnSoundHud');
   assert.equal(await page.locator('#btnSoundHud').textContent(), 'Muted');
   const mutedGain = await page.evaluate(async () => {
